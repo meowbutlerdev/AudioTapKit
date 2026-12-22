@@ -1,81 +1,64 @@
 ---
 name: audiotapkit
-description: Integrate AudioTapKit in macOS 14.4+ Swift 6 apps to capture system or per-app audio via CoreAudio Process Tap without virtual drivers or HAL runtime traps.
+description: >
+  Integration and usage cheatsheet for AudioTapKit and audiotap-cli (v1.0+).
+  Use when installing, configuring entitlements/Info.plist, calling AudioTapSession APIs, or running `audiotap-cli` commands for macOS 14.4+ CoreAudio Process Tap capture,
+  or debugging silent audio, App Sandbox, or microphone-coexistence hang issues.
+  Do not use for modifying AudioTapKit's own C11/HAL source code in this repository or unrelated AVAudioEngine-only recording setups.
 ---
 
-# AudioTapKit Usage Cheatsheet
+# AudioTapKit Cheatsheet (v1.0+)
 
-## 1. Add Package Dependency
+## Install & Prerequisites
+- **Runtime:** macOS 14.4+ (`@available(macOS 14.4, *)`), Swift 6.0+ (strict concurrency).
+- **Install:** Add `.package(url: "https://github.com/meowbutlerdev/AudioTapKit", from: "1.0.0")` to `Package.swift` and depend on `"AudioTapKit"` (CLI via `swift run audiotap-cli`).
+- **Required Env / Config:** Add `NSAudioCaptureUsageDescription` to `Info.plist` and disable App Sandbox (`com.apple.security.app-sandbox = false` in `.entitlements`; not Mac App Store compatible).
 
-```swift
-// Package.swift
-dependencies: [
-    .package(url: "https://github.com/meowbutlerdev/AudioTapKit", from: "1.0.0")
-],
-targets: [
-    .executableTarget(
-        name: "MyApp",
-        dependencies: ["AudioTapKit"]
-    )
-]
-```
-
-**Requirements**: macOS 14.4+ runtime (`@available(macOS 14.4, *)`), Swift 6, `NSAudioCaptureUsageDescription` in `Info.plist`, **App Sandbox disabled** (`com.apple.security.app-sandbox = false`; not Mac App Store compatible).
-
-## 2. Capture System or App Audio (Including Browser Helpers)
+## Quick Start (Golden Path)
+Use this minimal canonical pattern as the default starting point:
 
 ```swift
 import AudioTapKit
 
 let session = AudioTapSession(
-    target: .application(bundleID: "com.google.Chrome"), // or .systemAudio, .process(pid:), .excluding(bundleIDs:)
-    configuration: TapConfiguration(
-        channels: 2,
-        silenceWarningAfter: .seconds(2)
-    )
+    target: .systemAudio,
+    configuration: TapConfiguration(channels: 2, silenceWarningAfter: .seconds(2))
 )
-
-let eventTask = Task {
-    for await event in session.events {
-        switch event {
-        case .suspectedPermissionDeniedOrSilent(_, let remediation):
-            print("Permission/silence warning:", remediation)
-        case .ringBufferOverrun(let dropped, _):
-            print("Overrun dropped frames:", dropped)
-        case .daemonRestartRecovered(let attempt):
-            print("Recovered coreaudiod on attempt", attempt)
-        default: break
-        }
-    }
-}
-
 try await session.start()
 for await chunk in session.audioChunks {
-    // chunk.samples: [Float] (Float32), chunk.sampleRate, chunk.hostTime, chunk.sequenceNumber
+    // chunk.samples: [Float] (Float32), chunk.sampleRate, chunk.channels, chunk.hostTime, chunk.sequenceNumber
 }
 await session.stop()
-eventTask.cancel()
 ```
 
-Note: Each `AudioTapSession` is single-use. After `stop()`, create a new `AudioTapSession` to start capturing again. On `TapEvent.defaultOutputDeviceChanged`, stop and create a new session if you want to follow the new output device.
+## Core API / Command Reference
+Focus on the 80% most-used entry points:
 
-## 3. Coexisting with a Physical Microphone
+| Symbol / Command | Purpose | Key Options / Notes |
+| :--- | :--- | :--- |
+| `AudioTapSession(target:configuration:)` | Creates a single-use capture session | Targets: `.systemAudio`, `.application(bundleID:)`, `.process(pid:)`, `.excluding(bundleIDs:)` |
+| `TapConfiguration(...)` | Configures capture & recovery | `channels`, `silenceWarningAfter` (default `.seconds(2)`), `autoRecoverOnDaemonRestart` |
+| `session.audioChunks` / `session.events` | Async PCM & lifecycle streams | `Float32` PCM chunks; events include `.suspectedPermissionDeniedOrSilent`, `.ringBufferOverrun`, `.defaultOutputDeviceChanged`, `.daemonRestartRecovered` |
+| `session.coordinateMicrophoneStart { ... }` | Safely starts a physical mic alongside an active tap | Pauses tap IOProc on the HAL queue, runs closure, and resumes automatically even on throw |
+| `audiotap-cli doctor --json` | Checks macOS support, sandbox state, output UID, active audio processes | Supports `--json` for scripts/CI |
+| `audiotap-cli list-apps --json` | Lists active CoreAudio processes with parent bundle IDs | Useful for discovering `--target <bundleID>` |
+| `audiotap-cli record --target system` | Records audio to IEEE Float32 WAV | `--target <system\|bundleID\|pid>`, `--duration <sec>`, `--output <path>`, `--with-mic`, `--json` |
 
-Always wrap physical mic startup (`AVAudioEngine.start()` / `AudioDeviceStart`) inside `coordinateMicrophoneStart`:
+## Common Recipes
+- **Permission & Lifecycle Events:** Spawn a `Task` iterating `for await event in session.events` before `start()`, handle `.suspectedPermissionDeniedOrSilent(_, let remediation)` instead of polling private TCC APIs, and cancel the event task after `await session.stop()`.
+- **Physical Microphone Coexistence:** Always wrap `AVAudioEngine.start()` or `AudioDeviceStart` inside `try await session.coordinateMicrophoneStart { try micAudioEngine.start() }` to prevent CoreAudio's infinite hang.
+- **Browser / Electron Apps:** Pass `.application(bundleID: "com.google.Chrome")` — AudioTapKit automatically walks macOS `libproc` PPID trees to capture helper processes.
 
-```swift
-try await session.coordinateMicrophoneStart {
-    try micAudioEngine.start()
-}
+## Pitfalls & Anti-Patterns (Read Before Writing Code)
+- **Do NOT** enable App Sandbox (`com.apple.security.app-sandbox = true`) — **Use** an unsandboxed Developer ID app or CLI (`com.apple.security.app-sandbox = false`), because `AudioHardwareCreateProcessTap` fails inside the sandbox.
+- **Do NOT** reuse a stopped `AudioTapSession` instance — **Use** a new `AudioTapSession` after `await session.stop()` (or when following a `TapEvent.defaultOutputDeviceChanged` event).
+- **Do NOT** start a physical microphone directly while `AudioTapSession` is running — **Use** `session.coordinateMicrophoneStart { ... }` to avoid deadlocking CoreAudio.
+- **Do NOT** write custom CoreAudio IOProc callbacks in Swift or call `AudioDeviceStop` / `Destroy*` manually after a `coreaudiod` restart — **Use** `session.audioChunks` and built-in `autoRecoverOnDaemonRestart`.
+- **Gotcha:** Process Tap captures at the default output device's native sample rate without automatic resampling, and `defaultOutputDeviceChanged` does not auto-rebuild the active aggregate device.
+
+## Verify Integration
+Run this to confirm installation and configuration work:
+
+```bash
+swift run audiotap-cli doctor --json
 ```
-
-This pauses the tap IOProc on the HAL queue, starts the mic, and resumes the tap to prevent CoreAudio's infinite hang.
-
-## 4. Anti-Patterns (Never Do These)
-
-- **Never** enable App Sandbox (`AudioHardwareCreateProcessTap` will fail).
-- **Never** reuse a stopped `AudioTapSession` instance—create a new one after `stop()`.
-- **Never** start a physical microphone directly while `AudioTapSession` is running without `coordinateMicrophoneStart`.
-- **Never** write custom CoreAudio IOProc callbacks in Swift or call actors/locks/allocations from an IOProc—consume `session.audioChunks` instead.
-- **Never** poll private TCC APIs for permission; listen to `TapEvent.suspectedPermissionDeniedOrSilent` and `audioSignalDetected`.
-- **Never** call `AudioDeviceStop` or `Destroy*` manually after a `coreaudiod` restart—let `AudioTapSession` auto-recover.
