@@ -86,7 +86,7 @@ For minor changes that do not alter functionality—such as fixing typos, gramma
    swift test
    swift test --sanitize=thread
    ```
-4. **Update documentation** (`README.md`, `README.ko.md`, and `CHANGELOG.md`) if your change affects public APIs, CLI flags, or behavior.
+4. **Update documentation** (`README.md` and `README.ko.md`) if your change affects public APIs, CLI flags, or behavior. Do **not** manually edit version numbers or `CHANGELOG.md`—they are managed automatically by Release Please.
 5. **Submit a Pull Request** with a clear title, a summary of the motivation, design trade-offs, verification results, and a link to any related issue (e.g., `Closes #123`).
 
 ### PR Checklist
@@ -97,19 +97,19 @@ Before requesting a review, please confirm that:
 - [ ] No unnecessary build artifacts, debug logs, or unused dependencies are left behind.
 - [ ] All real-time safety, HAL queue isolation, teardown order, and SPM compatibility invariants are preserved.
 - [ ] `swift build`, `swift test`, and `swift test --sanitize=thread` pass locally with zero warnings and zero data races.
-- [ ] Relevant documentation (`README.md`, `README.ko.md`, `CHANGELOG.md`) has been updated.
+- [ ] Relevant documentation (`README.md`, `README.ko.md`) has been updated (leave `CHANGELOG.md` and version numbers to Release Please).
 
 ### Code Review & Merge Policy
 
 - Maintainers typically review new Pull Requests within **5 business days**.
 - A PR requires approval from **at least 1 maintainer** and passing CI checks before it can be merged.
 - If feedback is requested and there is no response for **14 days**, we may close the PR as stale (you are always welcome to reopen it when ready).
-- Versioning follows [SemVer](https://semver.org/) and is managed by maintainers during release—no need to bump version numbers in your PR unless asked.
+- Versioning follows [SemVer](https://semver.org/) and both version numbers and `CHANGELOG.md` are managed automatically by Release Please—do not edit them manually in your PR.
 
 ## Conventions
 
 - **Code Style:** Follow Swift 6 strict concurrency guidelines, keep internal types `package`-scoped, and verify zero compiler warnings with `swift build` and `swift test --sanitize=thread` before committing.
-- **Commit Messages:** We follow [Conventional Commits](https://www.conventionalcommits.org/) (e.g., `feat: add process exclusion filter`, `fix: guard ring buffer wraparound`, `docs: clarify entitlements setup`).
+- **Commit Messages:** We follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `perf:`, `deprecated:`, `removed:`, `security:`, `docs:`, etc.—e.g., `feat: add process exclusion filter`, `fix: guard ring buffer wraparound`, `docs: clarify entitlements setup`).
 - **Legal:** By submitting a contribution, you agree that your work will be licensed under the project's [MIT License](./LICENSE).
 
 ## Community

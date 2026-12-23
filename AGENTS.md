@@ -22,7 +22,7 @@ Run these commands to verify changes before finishing any task:
 - **Real-Time Thread Safety:** Inside `atk_ring_write`, `atk_rt_write_audio_buffer_list`, and `atk_rt_ioproc`, strictly avoid heap allocations (`malloc`/`free`), locks (`os_unfair_lock`, `pthread_mutex`, `NSLock`), `DispatchQueue.async`, logging, Objective-C messaging, Swift runtime calls, `Task {}`, or actor entry.
 - **HAL Queue Isolation:** Every `HALBackend` call must run exclusively on `HALQueueExecutor`—never on the Swift cooperative thread pool or `MainActor`.
 - **Teardown & Dead Daemon Invariants:** `OwnedHALHandles.teardown(using:)` must execute strictly in order: `1. stopIOProc` → `2. destroyIOProc` → `3. destroyAggregateDevice` → `4. destroyProcessTap` (rolling back partial creation in reverse order). After `kAudioHardwarePropertyServiceRestarted`, discard dead `AudioObjectID`s via `invalidateWithoutDestroy()` without calling `stopIOProc` or `destroy*`.
-- **Commits & Docs:** Follow Conventional Commits (e.g., `feat:`, `fix:`, `docs:`). Branch off `main`. Update `README.md`, `README.ko.md`, and `CHANGELOG.md` when public APIs, CLI flags, or behavior change.
+- **Commits & Docs:** Follow Conventional Commits (`feat:`, `fix:`, `perf:`, `deprecated:`, `removed:`, `security:`, `docs:`, etc.). Branch off `main`. Update `README.md` and `README.ko.md` when public APIs, CLI flags, or behavior change; do not manually edit version numbers or `CHANGELOG.md` (managed automatically by Release Please).
 
 ## Boundaries
 - **Always:**
