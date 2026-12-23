@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_instructions:
+    - path: "Sources/CAudioTapRT/**"
+      instructions: >-
+        Enforce hard real-time audio thread safety inside `atk_ring_write`,
+        `atk_rt_write_audio_buffer_list`, and `atk_rt_ioproc`: flag any heap
+        allocations (`malloc`/`calloc`/`free`), locks (`os_unfair_lock`,
+        `pthread_mutex`, `NSLock`), logging, Objective-C messaging, or Swift
+        runtime calls. Verify C11 `<stdatomic.h>` acquire/release memory
+        ordering, power-of-two/bounds math, and fixed stack scratch buffer
+        bounds for planar-to-interleaved conversion.
+    - path: "Sources/AudioTapKit/Core/**"
+      instructions: >-
+        Verify HAL queue isolation (`HALQueueExecutor`), compile-time single
+        ownership (`~Copyable` `OwnedHALHandles`), strict reverse-order
+        teardown (`stopIOProc` -> `destroyIOProc` -> `destroyAggregateDevice`
+        -> `destroyProcessTap`) with creation rollback, and dead-handle
+        invalidation (`invalidateWithoutDestroy()`) after `coreaudiod`
+        restarts without calling `stopIOProc` or `destroy*`. Keep core types
+        `package`-scoped.
+    - path: "Sources/AudioTapKit/HAL/**"
+      instructions: >-
+        Verify all CoreAudio HAL calls remain isolated to `HALQueueExecutor`
+        (never on the Swift cooperative pool or `MainActor`), preserve master
+        clock + `kAudioSubTapDriftCompensationKey` configuration, avoid
+        private TCC APIs, and keep HAL types `package`-scoped.
+    - path: "Sources/AudioTapKit/Public/**"
+      instructions: >-
+        Verify Swift 6 strict concurrency (`Sendable`), minimal public API
+        surface, single-use `AudioTapSession` lifecycle guarantees, and
+        backward compatibility. Flag public API or behavior changes that are
+        not reflected in `README.md`, `README.ko.md`, and
+        `skills/audiotapkit/SKILL.md`.
+    - path: "Package.swift"
+      instructions: >-
+        Preserve zero external dependencies for `AudioTapKit` and flag any
+        `.unsafeFlags` on targets, which break SwiftPM versioned external
+        dependencies.
+    - path: "Tests/AudioTapKitTests/**"
+      instructions: >-
+        Ensure tests remain deterministic via `MockHALBackend` without
+        requiring live macOS audio permissions. Flag any `@Test(.disabled())`,
+        weakened teardown-order / off-HAL-queue / main-thread / dead-handle
+        assertions, or changes that could introduce Thread Sanitizer races.
+chat:
+  auto_reply: true

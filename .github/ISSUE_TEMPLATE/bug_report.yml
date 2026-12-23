@@ -1,0 +1,78 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report!
+        Please search existing issues first to avoid duplicates. For general questions, use [GitHub Discussions](https://github.com/meowbutlerdev/AudioTapKit/discussions) instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A concise summary of what went wrong.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Which version of AudioTapKit are you using?
+      placeholder: "e.g., 1.0.0 or commit SHA"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: macOS version, Swift toolchain version (`swift --version`), and `swift run audiotap-cli doctor --json` output (redacting private device/app names if needed).
+      placeholder: |
+        - OS: macOS 15.x
+        - Swift: 6.0+
+        - Sandbox: disabled (`com.apple.security.app-sandbox = false`)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal, clear steps to trigger the issue.
+      placeholder: |
+        1. Run `...`
+        2. Pass `...`
+        3. Observe error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior / Logs
+      description: What actually happened? Paste `AudioTapError` codes, `OSStatus`, stack traces, or logs.
+      render: shell
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and confirmed this is not a duplicate.
+          required: true
+        - label: I confirmed this is not a security vulnerability (report privately via https://github.com/meowbutlerdev/AudioTapKit/security/advisories/new).
+          required: true

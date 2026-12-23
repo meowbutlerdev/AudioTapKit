@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & General Support
+    url: https://github.com/meowbutlerdev/AudioTapKit/discussions
+    about: Ask usage questions or discuss ideas here instead of opening an issue.
+  - name: Security Vulnerability
+    url: https://github.com/meowbutlerdev/AudioTapKit/security/advisories/new
+    about: Report security vulnerabilities privately—never via public issues.

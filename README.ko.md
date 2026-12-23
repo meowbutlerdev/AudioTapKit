@@ -7,18 +7,18 @@
   <p>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/releases"><img src="https://img.shields.io/github/v/release/meowbutlerdev/AudioTapKit?style=flat" alt="Release" /></a>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/actions"><img src="https://img.shields.io/github/actions/workflow/status/meowbutlerdev/AudioTapKit/ci.yml?style=flat" alt="Build Status" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/github/license/meowbutlerdev/AudioTapKit?style=flat" alt="License" /></a>
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/LICENSE"><img src="https://img.shields.io/github/license/meowbutlerdev/AudioTapKit?style=flat" alt="License" /></a>
   </p>
 
   <p>
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="#usage">Usage</a> ·
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md#quick-start">Quick Start</a> ·
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md#usage">Usage</a> ·
     <a href="https://github.com/meowbutlerdev/AudioTapKit/issues">Issues</a> ·
-    <a href="./CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/releases">Changelog</a>
   </p>
 
   <p>
-    <a href="./README.md">English</a> ·
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.md">English</a> ·
     <strong>한국어</strong>
   </p>
 
@@ -179,10 +179,10 @@ await session.stop()
 eventTask.cancel()
 ```
 
-이 저장소에서 작업하는 코딩 에이전트를 위해 [`AGENTS.md`](./AGENTS.md)와 [`skills/audiotapkit/SKILL.md`](./skills/audiotapkit/SKILL.md)도 함께 제공합니다.
+이 저장소에서 작업하는 코딩 에이전트를 위해 [`AGENTS.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/AGENTS.md)와 [`skills/audiotapkit/SKILL.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md)도 함께 제공합니다.
 
 ## License
 
-[MIT License](./LICENSE) 하에 배포됩니다.
+[MIT License](https://github.com/meowbutlerdev/AudioTapKit/blob/main/LICENSE) 하에 배포됩니다.
 
-기여 가이드, 커뮤니티 행동 강령, 보안 정책은 [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md), [`SECURITY.md`](./SECURITY.md)를 참고하세요.
+기여 가이드, 커뮤니티 행동 강령, 보안 정책은 [`CONTRIBUTING.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/CODE_OF_CONDUCT.md), [`SECURITY.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/SECURITY.md)를 참고하세요.
