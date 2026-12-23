@@ -14,6 +14,7 @@
   ],
   "prConcurrentLimit": 3,
   "minimumReleaseAge": "3 days",
+  "platformAutomerge": true,
   "packageRules": [
     {
       "description": "Group non-major GitHub Actions updates and automerge when CI passes",
