@@ -1,13 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "release-type": "simple",
-  "include-v-in-tag": true,
+  "include-v-in-tag": false,
   "include-component-in-tag": false,
   "pull-request-title-pattern": "chore(release): ${version}",
   "packages": {
     ".": {
       "package-name": "AudioTapKit",
-      "changelog-path": "CHANGELOG.md"
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        "Sources/AudioTapCLI/AudioTapCLI.swift"
+      ]
     }
   },
   "changelog-sections": [
