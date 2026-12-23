@@ -8,32 +8,32 @@ Following these guidelines helps communicate that you respect the time of the ma
 
 ## Code of Conduct
 
-This project and everyone participating in it are governed by our [Code of Conduct](./CODE_OF_CONDUCT.md). By participating, you are expected to uphold this code. Please report unacceptable behavior privately via GitHub Security Advisories (`Security` → `Advisories` → `Report a vulnerability`) or by contacting the project maintainer (`@meowbutlerdev`) privately.
+This project and everyone participating in it are governed by our [Code of Conduct](https://github.com/meowbutlerdev/AudioTapKit/blob/main/CODE_OF_CONDUCT.md). By participating, you are expected to uphold this code. Please report unacceptable behavior to `meowbutlerdev@gmail.com`.
 
 ## Ways to Contribute
 
 We welcome many forms of contribution—not just code:
 
 - Reporting bugs and triaging existing issues
-- Improving documentation, examples, or translations (`README.md`, `README.ko.md`)
+- Improving documentation, examples, or translations ([README.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.md), [README.ko.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md))
 - Suggesting enhancements and sharing feedback
 - Submitting code fixes, deterministic mock tests, and new features
 
 ### What Doesn't Belong in the Issue Tracker
 
-Please do **not** use GitHub Issues for general support or usage questions. Instead, use **GitHub Discussions** in this repository.
+Please do **not** use GitHub Issues for general support or usage questions. Instead, use [GitHub Discussions](https://github.com/meowbutlerdev/AudioTapKit/discussions).
 
 ## Security Vulnerabilities
 
 **Please do not report security vulnerabilities through public GitHub Issues or Pull Requests.**
 
-If you discover a security issue, follow the private reporting instructions in our [Security Policy](./SECURITY.md).
+If you discover a security issue, follow the private reporting instructions in our [Security Policy](https://github.com/meowbutlerdev/AudioTapKit/blob/main/SECURITY.md).
 
 ## Reporting a Bug
 
-Before creating a bug report, please search existing issues to avoid duplicates. When filing a new report, include:
+Before creating a bug report, please search existing issues to avoid duplicates. When filing a new report, use our **Bug Report** issue form and include:
 
-1. **Version:** Which version of AudioTapKit are you using?
+1. **Version:** Which version of `AudioTapKit` are you using?
 2. **Environment:** macOS version, Swift toolchain version (`swift --version`), and output of `swift run audiotap-cli doctor --json` (redacting any private device or app names if needed).
 3. **Steps to reproduce:** Minimal, clear steps to trigger the issue.
 4. **Expected behavior:** What you expected to happen.
@@ -49,7 +49,7 @@ Before creating a bug report, please search existing issues to avoid duplicates.
 > 5. **SPM Distribution Compatibility:** Never add `.unsafeFlags` to `Package.swift` targets, as SwiftPM rejects versioned external dependencies that contain unsafe flags.
 > 6. **Public API Surface:** Keep internal HAL and core types `package`-scoped; expose only deliberate, `Sendable` public APIs under `Sources/AudioTapKit/Public/`.
 
-When proposing a new feature or enhancement, open an issue describing:
+When proposing a new feature or enhancement, open an issue using our **Feature Request** form describing:
 
 - **The problem or use case:** Why is this change needed?
 - **Proposed solution:** How should it work from a user's perspective?
@@ -73,45 +73,58 @@ For minor changes that do not alter functionality—such as fixing typos, gramma
 - macOS 14.4 or later (macOS 15+ recommended for CI parity)
 - Swift 6.0+ / Xcode 16+
 
+### Branching Model
+
+This repository uses a **single-branch (`main`) workflow**:
+
+- `main` is both the latest integration branch and the release branch—it must remain releasable at all times.
+- **`main` is protected:** direct pushes and force pushes are disabled. Every change—including maintainer changes—must be made on a separate short-lived branch cut from `main` and merged via a Pull Request.
+- Use descriptive branch prefixes: `feat/`, `fix/`, `docs/`, `refactor/`, `test/`, or `chore/` (e.g., `feat/add-process-exclusion-filter`).
+
 ### Step-by-Step Workflow
 
-1. **Fork & Clone** the repository and create a new branch from `main`:
+1. **Fork & Clone** the repository, sync with the latest `main`, and create a dedicated branch off `main`:
    ```bash
+   git checkout main
+   git pull origin main
    git checkout -b feat/short-description
    ```
 2. **Set up & Make your changes** following the project's coding style and real-time safety invariants. Add or update deterministic unit tests in `Tests/AudioTapKitTests/` (using `MockHALBackend` where applicable) so your change is verified in CI without requiring live audio permissions.
 3. **Write & Run tests** locally and ensure zero warnings and zero data races:
    ```bash
-   swift build
+   swift build -Xswiftc -warnings-as-errors
    swift test
    swift test --sanitize=thread
    ```
-4. **Update documentation** (`README.md` and `README.ko.md`) if your change affects public APIs, CLI flags, or behavior. Do **not** manually edit version numbers or `CHANGELOG.md`—they are managed automatically by Release Please.
-5. **Submit a Pull Request** with a clear title, a summary of the motivation, design trade-offs, verification results, and a link to any related issue (e.g., `Closes #123`).
+4. **Update documentation** ([README.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.md), [README.ko.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md), comments, examples, or [skills/audiotapkit/SKILL.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md)) if your change affects public APIs, CLI flags, entitlements, or behavior. Do **not** manually edit version numbers or `CHANGELOG.md`—they are managed automatically by Release Please.
+5. **Submit a Pull Request** targeting `main` using the PR template, with a Conventional Commit title, a summary of what changed and why, verification results, and a link to any related issue (e.g., `Closes #123`).
 
 ### PR Checklist
 
 Before requesting a review, please confirm that:
 
+- [ ] Your branch was created from an up-to-date `main` and targets `main`.
 - [ ] Your PR focuses on a single, well-scoped change.
+- [ ] Your PR title / commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 - [ ] No unnecessary build artifacts, debug logs, or unused dependencies are left behind.
 - [ ] All real-time safety, HAL queue isolation, teardown order, and SPM compatibility invariants are preserved.
-- [ ] `swift build`, `swift test`, and `swift test --sanitize=thread` pass locally with zero warnings and zero data races.
-- [ ] Relevant documentation (`README.md`, `README.ko.md`) has been updated (leave `CHANGELOG.md` and version numbers to Release Please).
+- [ ] `swift build -Xswiftc -warnings-as-errors`, `swift test`, and `swift test --sanitize=thread` pass locally with zero warnings and zero data races.
+- [ ] Relevant documentation ([README.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.md), [README.ko.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md), [skills/audiotapkit/SKILL.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md)) has been updated (leave `CHANGELOG.md` and version numbers to Release Please).
 
 ### Code Review & Merge Policy
 
-- Maintainers typically review new Pull Requests within **5 business days**.
-- A PR requires approval from **at least 1 maintainer** and passing CI checks before it can be merged.
+- The maintainer typically reviews new Pull Requests within **5 business days**.
+- Because `main` is protected, every PR must pass all required CI status checks (`verify`) and maintainer review before merging.
+- PRs are merged into `main` via **Squash and merge**—ensure the PR title follows Conventional Commits so Release Please generates accurate release notes and SemVer bumps.
 - If feedback is requested and there is no response for **14 days**, we may close the PR as stale (you are always welcome to reopen it when ready).
-- Versioning follows [SemVer](https://semver.org/) and both version numbers and `CHANGELOG.md` are managed automatically by Release Please—do not edit them manually in your PR.
+- Versioning follows [SemVer](https://semver.org/) and both version numbers and `CHANGELOG.md` are managed automatically by Release Please on `main`—do not edit them manually in your PR.
 
 ## Conventions
 
-- **Code Style:** Follow Swift 6 strict concurrency guidelines, keep internal types `package`-scoped, and verify zero compiler warnings with `swift build` and `swift test --sanitize=thread` before committing.
-- **Commit Messages:** We follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `perf:`, `deprecated:`, `removed:`, `security:`, `docs:`, etc.—e.g., `feat: add process exclusion filter`, `fix: guard ring buffer wraparound`, `docs: clarify entitlements setup`).
-- **Legal:** By submitting a contribution, you agree that your work will be licensed under the project's [MIT License](./LICENSE).
+- **Code Style:** Follow Swift 6 strict concurrency guidelines, keep internal types `package`-scoped, and verify zero compiler warnings with `swift build -Xswiftc -warnings-as-errors` and `swift test --sanitize=thread` before committing.
+- **Commit Messages:** We follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `perf:`, `deprecated:`, `removed:`, `security:`, `docs:`, `refactor:`, `test:`, `chore:`, etc.—use `!` or `BREAKING CHANGE:` for breaking changes).
+- **Legal:** By submitting a contribution, you agree that your work will be licensed under the project's [MIT License](https://github.com/meowbutlerdev/AudioTapKit/blob/main/LICENSE).
 
 ## Community
 
-Have questions or want to discuss ideas with other contributors? Join us in **GitHub Discussions** in this repository.
+Have questions or want to discuss ideas with other contributors? Join us in [GitHub Discussions](https://github.com/meowbutlerdev/AudioTapKit/discussions).

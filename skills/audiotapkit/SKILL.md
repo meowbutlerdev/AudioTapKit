@@ -48,6 +48,7 @@ Focus on the 80% most-used entry points:
 - **Permission & Lifecycle Events:** Spawn a `Task` iterating `for await event in session.events` before `start()`, handle `.suspectedPermissionDeniedOrSilent(_, let remediation)` instead of polling private TCC APIs, and cancel the event task after `await session.stop()`.
 - **Physical Microphone Coexistence:** Always wrap `AVAudioEngine.start()` or `AudioDeviceStart` inside `try await session.coordinateMicrophoneStart { try micAudioEngine.start() }` to prevent CoreAudio's infinite hang.
 - **Browser / Electron Apps:** Pass `.application(bundleID: "com.google.Chrome")` — AudioTapKit automatically walks macOS `libproc` PPID trees to capture helper processes.
+- **CLI Automation & Exit Codes:** All `audiotap-cli` subcommands are non-interactive and support `--json` for machine-readable output (errors emit `code`, `osStatus`, `cause`, and `remediation`). Exit codes: `0` success, `1` runtime/`AudioTapError`/`ATK_CLI_ERROR`, `2` unknown command.
 
 ## Pitfalls & Anti-Patterns (Read Before Writing Code)
 - **Do NOT** enable App Sandbox (`com.apple.security.app-sandbox = true`) — **Use** an unsandboxed Developer ID app or CLI (`com.apple.security.app-sandbox = false`), because `AudioHardwareCreateProcessTap` fails inside the sandbox.

@@ -7,19 +7,19 @@
   <p>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/releases"><img src="https://img.shields.io/github/v/release/meowbutlerdev/AudioTapKit?style=flat" alt="Release" /></a>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/actions"><img src="https://img.shields.io/github/actions/workflow/status/meowbutlerdev/AudioTapKit/ci.yml?style=flat" alt="Build Status" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/github/license/meowbutlerdev/AudioTapKit?style=flat" alt="License" /></a>
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/LICENSE"><img src="https://img.shields.io/github/license/meowbutlerdev/AudioTapKit?style=flat" alt="License" /></a>
   </p>
 
   <p>
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="#usage">Usage</a> ·
+    <a href="https://github.com/meowbutlerdev/AudioTapKit#quick-start">Quick Start</a> ·
+    <a href="https://github.com/meowbutlerdev/AudioTapKit#usage">Usage</a> ·
     <a href="https://github.com/meowbutlerdev/AudioTapKit/issues">Issues</a> ·
-    <a href="./CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/releases">Changelog</a>
   </p>
 
   <p>
     <strong>English</strong> ·
-    <a href="./README.ko.md">한국어</a>
+    <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md">한국어</a>
   </p>
 
 </div>
@@ -179,10 +179,10 @@ await session.stop()
 eventTask.cancel()
 ```
 
-Coding agents working with this repository can also reference [`AGENTS.md`](./AGENTS.md) and [`skills/audiotapkit/SKILL.md`](./skills/audiotapkit/SKILL.md).
+Coding agents working with this repository can also reference [`AGENTS.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/AGENTS.md) and [`skills/audiotapkit/SKILL.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md).
 
 ## License
 
-Licensed under the [MIT License](./LICENSE).
+Licensed under the [MIT License](https://github.com/meowbutlerdev/AudioTapKit/blob/main/LICENSE).
 
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md), and [`SECURITY.md`](./SECURITY.md) for contribution guidelines, community standards, and security policies.
+See [`CONTRIBUTING.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/CODE_OF_CONDUCT.md), and [`SECURITY.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/SECURITY.md) for contribution guidelines, community standards, and security policies.
