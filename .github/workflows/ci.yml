@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,10 +15,38 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
-  verify:
-    runs-on: macos-15
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+
+    steps:
+      - name: Checkout repository
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Detect code changes
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            code:
+              - 'Package.swift'
+              - 'Package.resolved'
+              - 'Sources/**'
+              - 'Tests/**'
+              - '.github/workflows/ci.yml'
+
+  build-and-test:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.code == 'true'
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
@@ -34,3 +63,21 @@ jobs:
 
       - name: Run Thread Sanitizer suite
         run: swift test --sanitize=thread
+
+  verify:
+    if: always()
+    needs:
+      - changes
+      - build-and-test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check all required jobs
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "Upstream job results: $RESULTS"
+          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then
+            echo "One or more required jobs failed or were cancelled."
+            exit 1
+          fi
