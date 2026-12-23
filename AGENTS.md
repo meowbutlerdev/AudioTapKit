@@ -2,7 +2,7 @@
 
 ## Project Overview
 - **Purpose:** Zero-dependency macOS 14.4+ Swift 6 library and CLI (`audiotap-cli`) for capturing system or per-app audio via CoreAudio Process Tap (`CATapDescription`) without virtual audio drivers or HAL runtime traps.
-- **Tech Stack:** Swift 6.0 (strict concurrency), C11 (`CAudioTapRT`), Swift Package Manager (`swift-tools-version: 6.0`), macOS 14.4+ runtime (CI runs on `macos-15`).
+- **Tech Stack:** Swift 6.0 (strict concurrency), C11 (`CAudioTapRT`), Swift Package Manager (`swift-tools-version: 6.0`), macOS 14.4+ runtime (CI runs on `macos-26`).
 - **Entry Points:**
   - `Sources/AudioTapKit/Public/AudioTapSession.swift` — Public capture session API and lifecycle orchestration.
   - `Sources/CAudioTapRT/rt_ioproc_bridge.c` — C11 real-time IOProc bridge and lock-free SPSC ring buffer entry.
