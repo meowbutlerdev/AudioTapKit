@@ -365,16 +365,15 @@ private final class ChunkFormatConverter {
             throw AudioTapError.invalidConfiguration("Failed to allocate output conversion buffer.")
         }
 
-        var didProvide = false
+        let inputBox = OneShotPCMInputBox(inputBuffer)
         var nsError: NSError?
         let status = converter.convert(to: outputBuffer, error: &nsError) { _, outStatus in
-            if didProvide {
-                outStatus.pointee = .noDataNow
-                return nil
+            if let buffer = inputBox.take() {
+                outStatus.pointee = .haveData
+                return buffer
             }
-            didProvide = true
-            outStatus.pointee = .haveData
-            return inputBuffer
+            outStatus.pointee = .noDataNow
+            return nil
         }
 
         if status == .error {
@@ -392,5 +391,20 @@ private final class ChunkFormatConverter {
         }
         let convertedSamples = Array(UnsafeBufferPointer(start: outPtr, count: outSampleCount))
         return (convertedSamples, outFrames)
+    }
+}
+
+/// Transfers a single `AVAudioPCMBuffer` into `AVAudioConverter`'s synchronous `@Sendable` input block
+/// without triggering Swift 6 strict-concurrency capture errors on SDKs where `AVAudioPCMBuffer` is non-`Sendable`.
+private final class OneShotPCMInputBox: @unchecked Sendable {
+    private var buffer: AVAudioPCMBuffer?
+
+    init(_ buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
+    }
+
+    func take() -> AVAudioPCMBuffer? {
+        defer { buffer = nil }
+        return buffer
     }
 }
