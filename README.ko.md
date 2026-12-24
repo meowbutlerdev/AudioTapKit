@@ -103,7 +103,7 @@ for await chunk in session.audioChunks {
 await session.stop()
 ```
 
-> **참고:** `AudioTapSession`은 1회성 세션입니다. `await session.stop()`이 완료되면 `audioChunks`와 `events` 스트림이 영구 종료되므로, 다시 캡처하려면 새 `AudioTapSession` 인스턴스를 생성해야 합니다. CoreAudio Process Tap은 기본 출력 장치의 네이티브 샘플레이트로 캡처합니다(자동 리샘플링 미수행). 시스템 기본 출력 장치가 바뀌면 `TapEvent.defaultOutputDeviceChanged` 이벤트가 발행되며, `TapConfiguration(autoFollowDefaultOutputDevice: true)`(또는 `audiotap-cli record --follow-output`)를 활성화하면 스트림을 닫지 않고 새 출력 장치로 어그리게이트 장치를 자동 재구축합니다.
+> **참고:** `AudioTapSession`은 1회성 세션입니다. `await session.stop()`이 완료되면 `audioChunks`와 `events` 스트림이 영구 종료되므로, 다시 캡처하려면 새 `AudioTapSession` 인스턴스를 생성해야 합니다. CoreAudio Process Tap은 기본 출력 장치의 네이티브 샘플레이트로 캡처합니다(자동 리샘플링 미수행). 시스템 기본 출력 장치가 바뀌면 `TapEvent.defaultOutputDeviceChanged` 이벤트가 발행되며, `TapConfiguration(autoFollowDefaultOutputDevice: true)`(또는 `audiotap-cli record --follow-output`)를 활성화하면 새 출력 장치로 어그리게이트 장치를 자동 재구축합니다. 전환에 성공한 경우에만 스트림이 유지되며, 재구축에 실패하면 `TapEvent.defaultOutputDeviceSwitchFailed`를 발행한 뒤 세션과 두 스트림이 종료되므로 복구하려면 새 `AudioTapSession`을 생성해야 합니다.
 
 ## Usage
 
@@ -160,6 +160,8 @@ let eventTask = Task {
             print("기본 출력 장치 변경:", uid)
         case .defaultOutputDeviceSwitched(let uid, let sampleRate, let channels):
             print("출력 장치 자동 전환 완료: \(uid) (\(sampleRate) Hz, \(channels)ch)")
+        case .defaultOutputDeviceSwitchFailed(let uid, let error):
+            print("출력 장치 자동 전환 실패(\(uid)):", error)
         case .daemonRestartRecovered(let attempt):
             print("coreaudiod 복구 완료 (시도 \(attempt))")
         default:
@@ -180,7 +182,7 @@ for await chunk in session.audioChunks {
 }
 
 await session.stop()
-eventTask.cancel()
+await eventTask.value
 ```
 
 이 저장소에서 작업하는 코딩 에이전트를 위해 [`AGENTS.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/AGENTS.md)와 [`skills/audiotapkit/SKILL.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md)도 함께 제공합니다.

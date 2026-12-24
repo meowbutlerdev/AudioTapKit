@@ -103,7 +103,7 @@ for await chunk in session.audioChunks {
 await session.stop()
 ```
 
-> **Note:** Each `AudioTapSession` is single-use. Once `await session.stop()` completes, its `audioChunks` and `events` streams finish permanently; create a new `AudioTapSession` to capture again. CoreAudio Process Tap captures at the default output device's native sample rate without automatic resampling. When the system default output device changes, `TapEvent.defaultOutputDeviceChanged` is emitted; enable `TapConfiguration(autoFollowDefaultOutputDevice: true)` (or `--follow-output` in `audiotap-cli record`) to automatically rebuild the active aggregate device onto the new output device without closing `audioChunks` or `events`.
+> **Note:** Each `AudioTapSession` is single-use. Once `await session.stop()` completes, its `audioChunks` and `events` streams finish permanently; create a new `AudioTapSession` to capture again. CoreAudio Process Tap captures at the default output device's native sample rate without automatic resampling. When the system default output device changes, `TapEvent.defaultOutputDeviceChanged` is emitted; enable `TapConfiguration(autoFollowDefaultOutputDevice: true)` (or `--follow-output` in `audiotap-cli record`) to automatically rebuild the active aggregate device onto the new output device. Streams remain open when switching succeeds; if rebuilding fails, `TapEvent.defaultOutputDeviceSwitchFailed` is emitted, the session stops, both streams finish, and you must create a new `AudioTapSession` to recover.
 
 ## Usage
 
@@ -160,6 +160,8 @@ let eventTask = Task {
             print("Default output device changed to:", uid)
         case .defaultOutputDeviceSwitched(let uid, let sampleRate, let channels):
             print("Switched tap to \(uid) at \(sampleRate) Hz, \(channels)ch")
+        case .defaultOutputDeviceSwitchFailed(let uid, let error):
+            print("Failed switching tap to \(uid):", error)
         case .daemonRestartRecovered(let attempt):
             print("Recovered coreaudiod on attempt", attempt)
         default:
@@ -180,7 +182,7 @@ for await chunk in session.audioChunks {
 }
 
 await session.stop()
-eventTask.cancel()
+await eventTask.value
 ```
 
 Coding agents working with this repository can also reference [`AGENTS.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/AGENTS.md) and [`skills/audiotapkit/SKILL.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md).
