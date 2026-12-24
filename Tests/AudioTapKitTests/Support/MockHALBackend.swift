@@ -135,6 +135,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         withLock { state.defaultOutputUID = uid }
     }
 
+    func setStreamFormat(_ format: HALStreamFormat) {
+        withLock { state.streamFormat = format }
+    }
+
     func resetRecordedOperations() {
         withLock { state.operations.removeAll() }
     }

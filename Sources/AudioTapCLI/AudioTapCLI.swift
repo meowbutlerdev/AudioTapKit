@@ -72,7 +72,7 @@ struct AudioTapCLI {
         Usage:
           audiotap-cli doctor [--json]
           audiotap-cli list-apps [--json]
-          audiotap-cli record --target system|<bundleID>|<pid> --duration <sec> --output <file.wav> [--with-mic] [--json]
+          audiotap-cli record --target system|<bundleID>|<pid> --duration <sec> --output <file.wav> [--with-mic] [--follow-output] [--json]
           audiotap-cli --version
         """)
     }

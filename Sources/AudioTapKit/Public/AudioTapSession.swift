@@ -165,7 +165,10 @@ private actor SessionActor {
     private var drainLoop: DrainLoop?
     private var listenerToken: HALListenerToken?
     private var processDebounceTask: Task<Void, Never>?
+    private var outputSwitchDebounceTask: Task<Void, Never>?
     private var recoveryTask: Task<Void, Never>?
+    private var isSwitchingOutputDevice: Bool = false
+    private var currentMasterClockDeviceUID: String?
     private var lastResolvedObjectIDs: [HALObjectID] = []
     private var nextSequenceNumber: UInt64 = 0
 
@@ -190,6 +193,7 @@ private actor SessionActor {
     deinit {
         // Safety net if the session is released without an explicit `await session.stop()`.
         processDebounceTask?.cancel()
+        outputSwitchDebounceTask?.cancel()
         recoveryTask?.cancel()
         drainLoop?.cancel()
         let box = bufferBox
@@ -222,7 +226,7 @@ private actor SessionActor {
         state = .starting
 
         do {
-            let (effectiveSampleRate, effectiveChannels) = try await buildAndStartChain()
+            let (_, effectiveSampleRate, effectiveChannels) = try await buildAndStartChain()
             guard state == .starting else {
                 throw AudioTapError.invalidState("Session was stopped while starting.")
             }
@@ -255,6 +259,8 @@ private actor SessionActor {
 
         processDebounceTask?.cancel()
         processDebounceTask = nil
+        outputSwitchDebounceTask?.cancel()
+        outputSwitchDebounceTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
 
@@ -295,6 +301,9 @@ private actor SessionActor {
         guard state == .running else {
             throw AudioTapError.invalidState("Session must be running before coordinating microphone start (current: \(state)).")
         }
+        guard !isSwitchingOutputDevice else {
+            throw AudioTapError.invalidState("Cannot coordinate microphone start while switching default output device.")
+        }
 
         let backendRef = backend
         let exec = executor
@@ -322,14 +331,14 @@ private actor SessionActor {
     // MARK: - Chain Construction & Listeners
 
     @discardableResult
-    private func buildAndStartChain() async throws -> (sampleRate: Double, channels: UInt32) {
+    private func buildAndStartChain() async throws -> (deviceUID: String, sampleRate: Double, channels: UInt32) {
         let backendRef = backend
         let resolver = processResolver
         let targetRef = target
         let config = configuration
         let slot = handleSlot
 
-        let (resolved, actualFormat, newBufferBox): (ResolvedTapTarget, HALStreamFormat, RTBufferBox) =
+        let (defaultUID, resolved, actualFormat, newBufferBox): (String, ResolvedTapTarget, HALStreamFormat, RTBufferBox) =
             try await executor.run {
                 let defaultUID = try backendRef.defaultOutputDeviceUID()
                 let processes = try backendRef.listAudioProcesses()
@@ -362,9 +371,10 @@ private actor SessionActor {
 
                 let format = handles.streamFormat
                 slot.store(handles)
-                return (resolved, format, createdBox!)
+                return (defaultUID, resolved, format, createdBox!)
             }
 
+        currentMasterClockDeviceUID = defaultUID
         lastResolvedObjectIDs = resolved.processObjectIDs
         bufferBox = newBufferBox
 
@@ -383,7 +393,7 @@ private actor SessionActor {
             eventContinuation: eventContinuation
         )
 
-        return (effectiveSampleRate, effectiveChannels)
+        return (defaultUID, effectiveSampleRate, effectiveChannels)
     }
 
     private func installListeners() async throws {
@@ -498,13 +508,88 @@ private actor SessionActor {
         let newUID: String? = await executor.run {
             try? backendRef.defaultOutputDeviceUID()
         }
-        if let newUID {
-            eventContinuation.yield(.defaultOutputDeviceChanged(deviceUID: newUID))
+        guard let newUID else { return }
+        eventContinuation.yield(.defaultOutputDeviceChanged(deviceUID: newUID))
+
+        guard configuration.autoFollowDefaultOutputDevice else { return }
+        guard newUID != currentMasterClockDeviceUID else { return }
+
+        outputSwitchDebounceTask?.cancel()
+        let debounce = configuration.defaultOutputSwitchDebounce
+        outputSwitchDebounceTask = Task { [weak self] in
+            if debounce > .zero {
+                try? await Task.sleep(for: debounce)
+            }
+            guard !Task.isCancelled else { return }
+            await self?.performDefaultOutputDeviceSwitch()
+        }
+    }
+
+    private func performDefaultOutputDeviceSwitch() async {
+        guard state == .running, !isSwitchingOutputDevice else { return }
+
+        let backendRef = backend
+        let latestUID: String? = await executor.run {
+            try? backendRef.defaultOutputDeviceUID()
+        }
+        guard state == .running, let targetUID = latestUID, targetUID != currentMasterClockDeviceUID else {
+            return
+        }
+
+        isSwitchingOutputDevice = true
+        defer { isSwitchingOutputDevice = false }
+
+        processDebounceTask?.cancel()
+        processDebounceTask = nil
+
+        // 1. Cleanly tear down the active HAL chain in strict reverse order while keeping system listeners intact
+        bufferBox?.setActive(false)
+        let slot = handleSlot
+        await executor.run {
+            slot.teardown(using: backendRef)
+        }
+        if let loop = drainLoop {
+            drainLoop = nil
+            nextSequenceNumber = await loop.stopAndWait()
+        }
+        bufferBox?.destroy()
+        bufferBox = nil
+
+        guard state == .running, !Task.isCancelled else { return }
+
+        // 2. Rebuild the tap & aggregate device on the new default output device
+        do {
+            let (switchedUID, effectiveSampleRate, effectiveChannels) = try await buildAndStartChain()
+            guard state == .running, !Task.isCancelled else {
+                await cleanupAfterFailedStart()
+                return
+            }
+            eventContinuation.yield(
+                .defaultOutputDeviceSwitched(
+                    deviceUID: switchedUID,
+                    sampleRate: effectiveSampleRate,
+                    channels: effectiveChannels
+                )
+            )
+        } catch {
+            guard state == .running else { return }
+            await cleanupAfterFailedStart()
+            state = .stopped
+            let tapError = (error as? AudioTapError) ?? .halOperationFailed(
+                operation: "defaultOutputDeviceSwitch",
+                status: -1
+            )
+            eventContinuation.yield(.defaultOutputDeviceSwitchFailed(deviceUID: targetUID, error: tapError))
+            eventContinuation.yield(.stopped)
+            chunkContinuation.finish()
+            eventContinuation.finish()
         }
     }
 
     private func handleServiceRestarted() async {
         guard state == .running else { return }
+        outputSwitchDebounceTask?.cancel()
+        outputSwitchDebounceTask = nil
         guard configuration.autoRecoverOnDaemonRestart else {
             state = .stopped
             processDebounceTask?.cancel()

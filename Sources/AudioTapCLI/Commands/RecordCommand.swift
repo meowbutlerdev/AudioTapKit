@@ -87,6 +87,7 @@ enum RecordCommand {
         }
         let outputPath = CLIOutput.flagValue("--output", in: args) ?? "out.wav"
         let withMic = args.contains("--with-mic")
+        let followOutput = args.contains("--follow-output")
 
         let target: TapTarget
         if targetRaw.lowercased() == "system" {
@@ -100,7 +101,8 @@ enum RecordCommand {
         let config = TapConfiguration(
             sampleRate: 48_000,
             channels: 2,
-            silenceWarningAfter: .seconds(min(2.0, max(0.5, durationSeconds * 0.5)))
+            silenceWarningAfter: .seconds(min(2.0, max(0.5, durationSeconds * 0.5))),
+            autoFollowDefaultOutputDevice: followOutput
         )
 
         let outputURL = URL(fileURLWithPath: outputPath)

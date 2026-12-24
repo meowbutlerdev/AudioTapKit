@@ -103,7 +103,7 @@ for await chunk in session.audioChunks {
 await session.stop()
 ```
 
-> **참고:** `AudioTapSession`은 1회성 세션입니다. `await session.stop()`이 완료되면 `audioChunks`와 `events` 스트림이 영구 종료되므로, 다시 캡처하려면 새 `AudioTapSession` 인스턴스를 생성해야 합니다. CoreAudio Process Tap은 기본 출력 장치의 네이티브 샘플레이트로 캡처합니다(자동 리샘플링 미수행). 시스템 기본 출력 장치가 바뀌면 `TapEvent.defaultOutputDeviceChanged` 이벤트가 발행되며 기존 어그리게이트 장치는 자동 재구축되지 않으므로, 새 출력 장치로 전환하려면 현재 세션을 종료하고 새 `AudioTapSession`을 생성하세요.
+> **참고:** `AudioTapSession`은 1회성 세션입니다. `await session.stop()`이 완료되면 `audioChunks`와 `events` 스트림이 영구 종료되므로, 다시 캡처하려면 새 `AudioTapSession` 인스턴스를 생성해야 합니다. CoreAudio Process Tap은 기본 출력 장치의 네이티브 샘플레이트로 캡처합니다(자동 리샘플링 미수행). 시스템 기본 출력 장치가 바뀌면 `TapEvent.defaultOutputDeviceChanged` 이벤트가 발행되며, `TapConfiguration(autoFollowDefaultOutputDevice: true)`(또는 `audiotap-cli record --follow-output`)를 활성화하면 스트림을 닫지 않고 새 출력 장치로 어그리게이트 장치를 자동 재구축합니다.
 
 ## Usage
 
@@ -122,6 +122,7 @@ swift run audiotap-cli <command> [options]
 | `--duration <sec>` | 녹음 시간(초 단위, 양의 유한 실수) | `5` |
 | `--output <path>` | 출력 WAV 파일 경로 | `out.wav` |
 | `--with-mic` | 녹음 중 물리 마이크 공존(`coordinateMicrophoneStart`) 검증 | `false` |
+| `--follow-output` | 기본 출력 장치 변경 시 탭 체인을 자동으로 재구축 | `false` |
 | `--json` | 구조화된 JSON 출력 (모든 커맨드 지원) | `false` |
 
 ```bash
@@ -141,7 +142,8 @@ let session = AudioTapSession(
     configuration: TapConfiguration(
         channels: 2,
         silenceWarningAfter: .seconds(2),
-        autoRecoverOnDaemonRestart: true
+        autoRecoverOnDaemonRestart: true,
+        autoFollowDefaultOutputDevice: true
     )
 )
 
@@ -156,6 +158,8 @@ let eventTask = Task {
             print("버퍼 오버런 드롭 프레임:", dropped)
         case .defaultOutputDeviceChanged(let uid):
             print("기본 출력 장치 변경:", uid)
+        case .defaultOutputDeviceSwitched(let uid, let sampleRate, let channels):
+            print("출력 장치 자동 전환 완료: \(uid) (\(sampleRate) Hz, \(channels)ch)")
         case .daemonRestartRecovered(let attempt):
             print("coreaudiod 복구 완료 (시도 \(attempt))")
         default:

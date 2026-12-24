@@ -235,4 +235,170 @@ struct TrapDefenseTests {
         }
         #expect(remediation.contains("Screen & System Audio Recording"))
     }
+
+    @Test("Default output device change with autoFollowDefaultOutputDevice: false emits event without rebuilding")
+    func defaultOutputChangeDoesNotRebuildByDefault() async throws {
+        let mock = MockHALBackend(defaultOutputUID: "BuiltInSpeakerDevice")
+        let config = TapConfiguration(
+            drainInterval: .milliseconds(5),
+            autoFollowDefaultOutputDevice: false
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let eventTask = Task { () -> TapEvent? in
+            for await event in session.events {
+                if case .defaultOutputDeviceChanged = event {
+                    return event
+                }
+            }
+            return nil
+        }
+
+        try await session.start()
+        mock.resetRecordedOperations()
+
+        mock.triggerDefaultOutputDeviceChanged(newUID: "AirPodsProDevice")
+        let event = await eventTask.value
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(event == .defaultOutputDeviceChanged(deviceUID: "AirPodsProDevice"))
+        // Should only query defaultOutputDeviceUID, never tear down or recreate the tap
+        #expect(mock.recordedOperations == [.defaultOutputDeviceUID])
+        #expect(mock.activeTapCount == 1)
+        #expect(mock.activeAggregateCount == 1)
+
+        await session.stop()
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+    }
+
+    @Test("Default output device auto-follow debounces switches, tears down in reverse order, and preserves sequence continuity")
+    func defaultOutputAutoFollowRebuildsCleanlyWithDebounce() async throws {
+        let mock = MockHALBackend(
+            defaultOutputUID: "BuiltInSpeakerDevice",
+            streamFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false)
+        )
+        let config = TapConfiguration(
+            drainInterval: .milliseconds(5),
+            autoFollowDefaultOutputDevice: true,
+            defaultOutputSwitchDebounce: .milliseconds(40)
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let switchEventTask = Task { () -> [TapEvent] in
+            var collected: [TapEvent] = []
+            for await event in session.events {
+                collected.append(event)
+                if case .defaultOutputDeviceSwitched = event {
+                    break
+                }
+            }
+            return collected
+        }
+
+        try await session.start()
+
+        // Consume a chunk on the initial 48 kHz device
+        let preSwitchChunkTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks {
+                return chunk
+            }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.2, -0.2, 0.3, -0.3], channels: 2, hostTime: 1_000)
+        let preSwitchChunk = await preSwitchChunkTask.value
+        #expect(preSwitchChunk?.sampleRate == 48_000)
+        #expect(preSwitchChunk?.sequenceNumber == 0)
+
+        mock.resetRecordedOperations()
+
+        // Simulate rapid Bluetooth switch (HFP -> A2DP 44.1 kHz) within the debounce window
+        mock.triggerDefaultOutputDeviceChanged(newUID: "AirPodsHFP")
+        try await Task.sleep(for: .milliseconds(10))
+        mock.setStreamFormat(HALStreamFormat(sampleRate: 44_100, channels: 2, isNonInterleaved: false))
+        mock.triggerDefaultOutputDeviceChanged(newUID: "AirPodsA2DP")
+
+        let events = await switchEventTask.value
+        #expect(events.contains(.defaultOutputDeviceChanged(deviceUID: "AirPodsHFP")))
+        #expect(events.contains(.defaultOutputDeviceChanged(deviceUID: "AirPodsA2DP")))
+        #expect(events.contains(.defaultOutputDeviceSwitched(deviceUID: "AirPodsA2DP", sampleRate: 44_100, channels: 2)))
+
+        // Verify strict reverse-order teardown of the old chain followed by a single rebuild on AirPodsA2DP
+        let ops = mock.recordedOperations
+        let createAggSpecs: [HALAggregateSpec] = ops.compactMap {
+            if case .createAggregateDevice(let spec) = $0 { return spec }
+            return nil
+        }
+        #expect(createAggSpecs.count == 1)
+        #expect(createAggSpecs[0].masterClockDeviceUID == "AirPodsA2DP")
+
+        let stopIdx = ops.firstIndex { if case .stopIOProc = $0 { return true }; return false }
+        let destroyIOIdx = ops.firstIndex { if case .destroyIOProc = $0 { return true }; return false }
+        let destroyAggIdx = ops.firstIndex { if case .destroyAggregateDevice = $0 { return true }; return false }
+        let destroyTapIdx = ops.firstIndex { if case .destroyProcessTap = $0 { return true }; return false }
+        let recreateTapIdx = ops.firstIndex { $0 == .createProcessTap }
+        #expect(stopIdx != nil && destroyIOIdx != nil && destroyAggIdx != nil && destroyTapIdx != nil && recreateTapIdx != nil)
+        if let s = stopIdx, let dio = destroyIOIdx, let dagg = destroyAggIdx, let dtap = destroyTapIdx, let rtap = recreateTapIdx {
+            #expect(s < dio && dio < dagg && dagg < dtap && dtap < rtap)
+        }
+
+        // Verify audio continues on the rebuilt 44.1 kHz chain with monotonically increasing sequenceNumber
+        let postSwitchChunkTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks {
+                return chunk
+            }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.5, -0.5, 0.6, -0.6], channels: 2, hostTime: 9_000)
+        let postSwitchChunk = await postSwitchChunkTask.value
+        #expect(postSwitchChunk?.sampleRate == 44_100)
+        #expect((postSwitchChunk?.sequenceNumber ?? 0) > (preSwitchChunk?.sequenceNumber ?? 0))
+
+        await session.stop()
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+    }
+
+    @Test("Default output device auto-follow failure emits defaultOutputDeviceSwitchFailed and stops cleanly")
+    func defaultOutputAutoFollowFailureStopsCleanly() async throws {
+        let mock = MockHALBackend(defaultOutputUID: "BuiltInSpeakerDevice")
+        let config = TapConfiguration(
+            drainInterval: .milliseconds(5),
+            autoFollowDefaultOutputDevice: true,
+            defaultOutputSwitchDebounce: .milliseconds(10)
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let eventsTask = Task { () -> [TapEvent] in
+            var collected: [TapEvent] = []
+            for await event in session.events {
+                collected.append(event)
+            }
+            return collected
+        }
+
+        try await session.start()
+        mock.setFailStage(.createAggregateDevice)
+        mock.triggerDefaultOutputDeviceChanged(newUID: "BrokenBluetoothDevice")
+
+        let events = await eventsTask.value
+        let sawFailure = events.contains { event in
+            if case .defaultOutputDeviceSwitchFailed(let uid, let error) = event {
+                return uid == "BrokenBluetoothDevice" && error.code == .aggregateDeviceCreationFailed
+            }
+            return false
+        }
+
+        #expect(sawFailure)
+        #expect(events.contains(.stopped))
+        #expect(await session.state == .stopped)
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.isAnyTapIOProcRunning == false)
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+    }
 }
