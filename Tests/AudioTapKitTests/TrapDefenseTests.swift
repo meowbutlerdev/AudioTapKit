@@ -401,4 +401,97 @@ struct TrapDefenseTests {
         #expect(mock.offHALQueueViolations.isEmpty)
         #expect(mock.mainThreadViolations.isEmpty)
     }
+
+    @Test("Default output device switch during coordinateMicrophoneStart is deferred until mic start finishes")
+    func outputSwitchDeferredDuringMicrophoneCoordination() async throws {
+        let mock = MockHALBackend(defaultOutputUID: "BuiltInSpeakerDevice")
+        let config = TapConfiguration(
+            drainInterval: .milliseconds(5),
+            autoFollowDefaultOutputDevice: true,
+            defaultOutputSwitchDebounce: .zero
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let switchEventTask = Task { () -> TapEvent? in
+            for await event in session.events {
+                if case .defaultOutputDeviceSwitched = event {
+                    return event
+                }
+            }
+            return nil
+        }
+
+        try await session.start()
+
+        let micResult: Bool = try await session.coordinateMicrophoneStart {
+            // Trigger output switch while tap is paused for microphone startup
+            mock.triggerDefaultOutputDeviceChanged(newUID: "AirPodsProDevice")
+            try await Task.sleep(for: .milliseconds(30))
+            // Physical mic start must STILL succeed because rebuild was deferred
+            try mock.simulatePhysicalMicrophoneStart()
+            return true
+        }
+        #expect(micResult == true)
+
+        let switchedEvent = await switchEventTask.value
+        #expect(switchedEvent == .defaultOutputDeviceSwitched(deviceUID: "AirPodsProDevice", sampleRate: 48_000, channels: 2))
+        #expect(mock.activeTapCount == 1)
+        #expect(mock.activeAggregateCount == 1)
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+
+        await session.stop()
+    }
+
+    @Test("Zero-debounce consecutive output switches do not cancel in-flight rebuild and settle on latest device")
+    func zeroDebounceConsecutiveOutputSwitchesSettleOnLatest() async throws {
+        let mock = MockHALBackend(defaultOutputUID: "BuiltInSpeakerDevice")
+        let config = TapConfiguration(
+            drainInterval: .milliseconds(5),
+            autoFollowDefaultOutputDevice: true,
+            defaultOutputSwitchDebounce: .zero
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let finalSwitchTask = Task { () -> TapEvent? in
+            for await event in session.events {
+                if case .defaultOutputDeviceSwitched(let uid, _, _) = event, uid == "FinalStudioDisplay" {
+                    return event
+                }
+            }
+            return nil
+        }
+
+        try await session.start()
+        mock.setCreateTapDelay(.milliseconds(25))
+
+        // Fire first switch and then a second switch while the first rebuild is in flight
+        mock.triggerDefaultOutputDeviceChanged(newUID: "IntermediateAirPods")
+        try await Task.sleep(for: .milliseconds(5))
+        mock.triggerDefaultOutputDeviceChanged(newUID: "FinalStudioDisplay")
+
+        let event = await finalSwitchTask.value
+        #expect(event == .defaultOutputDeviceSwitched(deviceUID: "FinalStudioDisplay", sampleRate: 48_000, channels: 2))
+        #expect(mock.activeTapCount == 1)
+        #expect(mock.activeAggregateCount == 1)
+        #expect(mock.isAnyTapIOProcRunning == true)
+
+        // Verify audio still flows after settling
+        mock.setCreateTapDelay(nil)
+        let chunkTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks {
+                return chunk
+            }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.3, -0.3, 0.4, -0.4], channels: 2, hostTime: 12_000)
+        let chunk = await chunkTask.value
+        #expect(chunk != nil)
+
+        await session.stop()
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+    }
 }
