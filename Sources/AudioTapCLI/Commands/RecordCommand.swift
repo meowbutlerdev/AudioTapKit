@@ -123,49 +123,81 @@ enum RecordCommand {
             throw error
         }
 
-        let statsTask = Task { () -> (UInt64, Bool, Bool, [String]) in
+        let stopWaitFlag = StopWaitCoordinator()
+
+        let statsTask = Task { () -> (UInt64, Bool, Bool, [String], AudioTapError?) in
             var dropped: UInt64 = 0
             var silenceWarned = false
             var signalDetected = false
             var micPhases: [String] = []
+            var switchError: AudioTapError?
             for await event in session.events {
                 switch event {
-                case .ringBufferOverrun(_, let total):
-                    dropped = total
+                case .ringBufferOverrun(let delta, _):
+                    dropped += delta
                 case .suspectedPermissionDeniedOrSilent:
                     silenceWarned = true
                 case .audioSignalDetected:
                     signalDetected = true
                 case .microphoneCoexistenceTransition(let phase):
                     micPhases.append(phase.rawValue)
+                case .defaultOutputDeviceSwitchFailed(_, let error):
+                    switchError = error
+                    await stopWaitFlag.signalStop()
                 case .stopped:
-                    return (dropped, silenceWarned, signalDetected, micPhases)
+                    await stopWaitFlag.signalStop()
+                    return (dropped, silenceWarned, signalDetected, micPhases, switchError)
                 default:
                     break
                 }
             }
-            return (dropped, silenceWarned, signalDetected, micPhases)
+            return (dropped, silenceWarned, signalDetected, micPhases, switchError)
         }
 
         let captureTask = Task { () throws -> (Int, Double, UInt32, Float) in
             var totalFrames = 0
-            var sampleRate = config.sampleRate
-            var channels = config.channels
+            var outputSampleRate = config.sampleRate
+            var outputChannels = config.channels
+            var lockedFormat = false
+            var converter: ChunkFormatConverter?
             var peak: Float = 0
 
             for await chunk in session.audioChunks {
-                sampleRate = chunk.sampleRate
-                channels = chunk.channels
-                wavWriter.updateFormat(sampleRate: UInt32(sampleRate), channels: UInt16(channels))
-                try wavWriter.append(samples: chunk.samples)
-                totalFrames += chunk.frameCount
-                let chunkPeak = chunk.peakAmplitude
+                if !lockedFormat {
+                    outputSampleRate = chunk.sampleRate
+                    outputChannels = chunk.channels
+                    wavWriter.updateFormat(sampleRate: UInt32(outputSampleRate), channels: UInt16(outputChannels))
+                    lockedFormat = true
+                }
+
+                let samplesToWrite: [Float]
+                let framesToWrite: Int
+                if chunk.sampleRate != outputSampleRate || chunk.channels != outputChannels {
+                    if converter == nil || converter?.inputSampleRate != chunk.sampleRate || converter?.inputChannels != chunk.channels {
+                        converter = try ChunkFormatConverter(
+                            inputSampleRate: chunk.sampleRate,
+                            inputChannels: chunk.channels,
+                            outputSampleRate: outputSampleRate,
+                            outputChannels: outputChannels
+                        )
+                    }
+                    let converted = try converter!.convert(interleavedSamples: chunk.samples, frameCount: chunk.frameCount)
+                    samplesToWrite = converted.samples
+                    framesToWrite = converted.frameCount
+                } else {
+                    samplesToWrite = chunk.samples
+                    framesToWrite = chunk.frameCount
+                }
+
+                try wavWriter.append(samples: samplesToWrite)
+                totalFrames += framesToWrite
+                let chunkPeak = samplesToWrite.reduce(Float(0)) { max($0, abs($1)) }
                 if chunkPeak > peak {
                     peak = chunkPeak
                 }
             }
             try wavWriter.finalize()
-            return (totalFrames, sampleRate, channels, peak)
+            return (totalFrames, outputSampleRate, outputChannels, peak)
         }
 
         let micProbe = withMic ? MicCaptureProbe() : nil
@@ -181,7 +213,7 @@ enum RecordCommand {
                 micStarted = true
             }
 
-            try await Task.sleep(for: .seconds(durationSeconds))
+            await stopWaitFlag.wait(for: .seconds(durationSeconds))
             micSummary = micProbe?.stopAndSummary()
             await session.stop()
         } catch {
@@ -193,7 +225,11 @@ enum RecordCommand {
         }
 
         let (totalFrames, actualRate, actualChannels, peak) = try await captureTask.value
-        let (droppedFrames, silenceWarned, signalDetected, micPhases) = await statsTask.value
+        let (droppedFrames, silenceWarned, signalDetected, micPhases, switchError) = await statsTask.value
+
+        if let switchError {
+            throw switchError
+        }
 
         let micReport: MicCoexistenceReport? = micSummary.map { summary in
             MicCoexistenceReport(
@@ -231,5 +267,130 @@ enum RecordCommand {
                 print("  Mic Coexistence: started=\(mic.started), frames=\(mic.framesCaptured), peak=\(String(format: "%.4f", mic.peakAmplitude))")
             }
         }
+    }
+}
+
+private actor StopWaitCoordinator {
+    private var signaled = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait(for duration: Duration) async {
+        guard !signaled else { return }
+        let sleepTask = Task {
+            try? await Task.sleep(for: duration)
+            self.signalStop()
+        }
+        await withCheckedContinuation { cont in
+            if signaled {
+                cont.resume()
+            } else {
+                continuation = cont
+            }
+        }
+        sleepTask.cancel()
+    }
+
+    func signalStop() {
+        signaled = true
+        if let cont = continuation {
+            continuation = nil
+            cont.resume()
+        }
+    }
+}
+
+/// Resamples/remixes interleaved Float32 chunks when `--follow-output` switches to a device
+/// with a different native sample rate or channel count, keeping a single valid WAV stream.
+private final class ChunkFormatConverter {
+    let inputSampleRate: Double
+    let inputChannels: UInt32
+    private let inputFormat: AVAudioFormat
+    private let outputFormat: AVAudioFormat
+    private let converter: AVAudioConverter
+
+    init(
+        inputSampleRate: Double,
+        inputChannels: UInt32,
+        outputSampleRate: Double,
+        outputChannels: UInt32
+    ) throws {
+        guard let inFmt = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: inputSampleRate,
+            channels: AVAudioChannelCount(inputChannels),
+            interleaved: true
+        ),
+        let outFmt = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: outputSampleRate,
+            channels: AVAudioChannelCount(outputChannels),
+            interleaved: true
+        ),
+        let conv = AVAudioConverter(from: inFmt, to: outFmt) else {
+            throw AudioTapError.invalidConfiguration(
+                "Could not initialize audio format converter from \(inputSampleRate) Hz/\(inputChannels)ch to \(outputSampleRate) Hz/\(outputChannels)ch."
+            )
+        }
+        self.inputSampleRate = inputSampleRate
+        self.inputChannels = inputChannels
+        self.inputFormat = inFmt
+        self.outputFormat = outFmt
+        self.converter = conv
+    }
+
+    func convert(interleavedSamples: [Float], frameCount: Int) throws -> (samples: [Float], frameCount: Int) {
+        guard frameCount > 0 else { return ([], 0) }
+        guard let inputBuffer = AVAudioPCMBuffer(
+            pcmFormat: inputFormat,
+            frameCapacity: AVAudioFrameCount(frameCount)
+        ) else {
+            throw AudioTapError.invalidConfiguration("Failed to allocate input conversion buffer.")
+        }
+        inputBuffer.frameLength = AVAudioFrameCount(frameCount)
+
+        let bytesToCopy = interleavedSamples.count * MemoryLayout<Float>.size
+        interleavedSamples.withUnsafeBytes { raw in
+            if let src = raw.baseAddress,
+               let dst = inputBuffer.mutableAudioBufferList.pointee.mBuffers.mData {
+                memcpy(dst, src, bytesToCopy)
+            }
+        }
+
+        let ratio = outputFormat.sampleRate / inputFormat.sampleRate
+        let outputCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(frameCount) * ratio)) + 16))
+        guard let outputBuffer = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: outputCapacity
+        ) else {
+            throw AudioTapError.invalidConfiguration("Failed to allocate output conversion buffer.")
+        }
+
+        var didProvide = false
+        var nsError: NSError?
+        let status = converter.convert(to: outputBuffer, error: &nsError) { _, outStatus in
+            if didProvide {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            didProvide = true
+            outStatus.pointee = .haveData
+            return inputBuffer
+        }
+
+        if status == .error {
+            throw AudioTapError.halOperationFailed(
+                operation: "AVAudioConverter.convert(\(nsError?.localizedDescription ?? "unknown"))",
+                status: Int32(nsError?.code ?? -1)
+            )
+        }
+
+        let outFrames = Int(outputBuffer.frameLength)
+        let outSampleCount = outFrames * Int(outputFormat.channelCount)
+        guard outSampleCount > 0,
+              let outPtr = outputBuffer.audioBufferList.pointee.mBuffers.mData?.assumingMemoryBound(to: Float.self) else {
+            return ([], 0)
+        }
+        let convertedSamples = Array(UnsafeBufferPointer(start: outPtr, count: outSampleCount))
+        return (convertedSamples, outFrames)
     }
 }
