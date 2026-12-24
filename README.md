@@ -103,7 +103,7 @@ for await chunk in session.audioChunks {
 await session.stop()
 ```
 
-> **Note:** Each `AudioTapSession` is single-use. Once `await session.stop()` completes, its `audioChunks` and `events` streams finish permanently; create a new `AudioTapSession` to capture again. CoreAudio Process Tap captures at the default output device's native sample rate without automatic resampling. When the system default output device changes, `TapEvent.defaultOutputDeviceChanged` is emitted without automatically rebuilding the active aggregate device—stop and create a new `AudioTapSession` if you want to follow the new device.
+> **Note:** Each `AudioTapSession` is single-use. Once `await session.stop()` completes, its `audioChunks` and `events` streams finish permanently; create a new `AudioTapSession` to capture again. CoreAudio Process Tap captures at the default output device's native sample rate without automatic resampling. When the system default output device changes, `TapEvent.defaultOutputDeviceChanged` is emitted; enable `TapConfiguration(autoFollowDefaultOutputDevice: true)` (or `--follow-output` in `audiotap-cli record`) to automatically rebuild the active aggregate device onto the new output device. Streams remain open when switching succeeds; if rebuilding fails, `TapEvent.defaultOutputDeviceSwitchFailed` is emitted, the session stops, both streams finish, and you must create a new `AudioTapSession` to recover.
 
 ## Usage
 
@@ -122,6 +122,7 @@ swift run audiotap-cli <command> [options]
 | `--duration <sec>` | Recording duration in seconds (positive finite number) | `5` |
 | `--output <path>` | Output WAV file path | `out.wav` |
 | `--with-mic` | Verifies physical microphone coexistence (`coordinateMicrophoneStart`) during recording | `false` |
+| `--follow-output` | Automatically rebuilds the tap chain if the default output device changes | `false` |
 | `--json` | Emits structured JSON output (supported by all commands) | `false` |
 
 ```bash
@@ -141,7 +142,8 @@ let session = AudioTapSession(
     configuration: TapConfiguration(
         channels: 2,
         silenceWarningAfter: .seconds(2),
-        autoRecoverOnDaemonRestart: true
+        autoRecoverOnDaemonRestart: true,
+        autoFollowDefaultOutputDevice: true
     )
 )
 
@@ -156,6 +158,10 @@ let eventTask = Task {
             print("Overrun dropped frames:", dropped)
         case .defaultOutputDeviceChanged(let uid):
             print("Default output device changed to:", uid)
+        case .defaultOutputDeviceSwitched(let uid, let sampleRate, let channels):
+            print("Switched tap to \(uid) at \(sampleRate) Hz, \(channels)ch")
+        case .defaultOutputDeviceSwitchFailed(let uid, let error):
+            print("Failed switching tap to \(uid):", error)
         case .daemonRestartRecovered(let attempt):
             print("Recovered coreaudiod on attempt", attempt)
         default:
@@ -176,7 +182,7 @@ for await chunk in session.audioChunks {
 }
 
 await session.stop()
-eventTask.cancel()
+await eventTask.value
 ```
 
 Coding agents working with this repository can also reference [`AGENTS.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/AGENTS.md) and [`skills/audiotapkit/SKILL.md`](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md).

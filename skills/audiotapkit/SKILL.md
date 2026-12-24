@@ -37,12 +37,12 @@ Focus on the 80% most-used entry points:
 | Symbol / Command | Purpose | Key Options / Notes |
 | :--- | :--- | :--- |
 | `AudioTapSession(target:configuration:)` | Creates a single-use capture session | Targets: `.systemAudio`, `.application(bundleID:)`, `.process(pid:)`, `.excluding(bundleIDs:)` |
-| `TapConfiguration(...)` | Configures capture & recovery | `channels`, `silenceWarningAfter` (default `.seconds(2)`), `autoRecoverOnDaemonRestart` |
-| `session.audioChunks` / `session.events` | Async PCM & lifecycle streams | `Float32` PCM chunks; events include `.suspectedPermissionDeniedOrSilent`, `.ringBufferOverrun`, `.defaultOutputDeviceChanged`, `.daemonRestartRecovered` |
+| `TapConfiguration(...)` | Configures capture & recovery | `channels`, `silenceWarningAfter` (default `.seconds(2)`), `autoRecoverOnDaemonRestart`, `autoFollowDefaultOutputDevice` |
+| `session.audioChunks` / `session.events` | Async PCM & lifecycle streams | `Float32` PCM chunks; events include `.suspectedPermissionDeniedOrSilent`, `.ringBufferOverrun`, `.defaultOutputDeviceChanged`, `.defaultOutputDeviceSwitched`, `.daemonRestartRecovered` |
 | `session.coordinateMicrophoneStart { ... }` | Safely starts a physical mic alongside an active tap | Pauses tap IOProc on the HAL queue, runs closure, and resumes automatically even on throw |
 | `audiotap-cli doctor --json` | Checks macOS support, sandbox state, output UID, active audio processes | Supports `--json` for scripts/CI |
 | `audiotap-cli list-apps --json` | Lists active CoreAudio processes with parent bundle IDs | Useful for discovering `--target <bundleID>` |
-| `audiotap-cli record --target system` | Records audio to IEEE Float32 WAV | `--target <system\|bundleID\|pid>`, `--duration <sec>`, `--output <path>`, `--with-mic`, `--json` |
+| `audiotap-cli record --target system` | Records audio to IEEE Float32 WAV | `--target <system\|bundleID\|pid>`, `--duration <sec>`, `--output <path>`, `--with-mic`, `--follow-output`, `--json` |
 
 ## Common Recipes
 - **Permission & Lifecycle Events:** Spawn a `Task` iterating `for await event in session.events` before `start()`, handle `.suspectedPermissionDeniedOrSilent(_, let remediation)` instead of polling private TCC APIs, and cancel the event task after `await session.stop()`.
@@ -55,7 +55,7 @@ Focus on the 80% most-used entry points:
 - **Do NOT** reuse a stopped `AudioTapSession` instance — **Use** a new `AudioTapSession` after `await session.stop()` (or when following a `TapEvent.defaultOutputDeviceChanged` event).
 - **Do NOT** start a physical microphone directly while `AudioTapSession` is running — **Use** `session.coordinateMicrophoneStart { ... }` to avoid deadlocking CoreAudio.
 - **Do NOT** write custom CoreAudio IOProc callbacks in Swift or call `AudioDeviceStop` / `Destroy*` manually after a `coreaudiod` restart — **Use** `session.audioChunks` and built-in `autoRecoverOnDaemonRestart`.
-- **Gotcha:** Process Tap captures at the default output device's native sample rate without automatic resampling, and `defaultOutputDeviceChanged` does not auto-rebuild the active aggregate device.
+- **Gotcha:** Process Tap captures at the default output device's native sample rate without automatic resampling. By default (`autoFollowDefaultOutputDevice: false`), `defaultOutputDeviceChanged` does not auto-rebuild the active aggregate device; opt in via `TapConfiguration(autoFollowDefaultOutputDevice: true)` to follow output switches seamlessly.
 
 ## Verify Integration
 Run this to confirm installation and configuration work:

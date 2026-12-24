@@ -37,10 +37,19 @@ struct SessionAndValidationTests {
         #expect(throws: AudioTapError.self) {
             try TapConfiguration(processListDebounce: .milliseconds(-1)).validate()
         }
+        #expect(throws: AudioTapError.self) {
+            try TapConfiguration(defaultOutputSwitchDebounce: .milliseconds(-1)).validate()
+        }
 
         // Valid mono and stereo configs pass (including zero debounce)
         #expect(throws: Never.self) {
-            try TapConfiguration(sampleRate: 44_100, channels: 1, processListDebounce: .zero).validate()
+            try TapConfiguration(
+                sampleRate: 44_100,
+                channels: 1,
+                processListDebounce: .zero,
+                autoFollowDefaultOutputDevice: true,
+                defaultOutputSwitchDebounce: .zero
+            ).validate()
             try TapConfiguration(sampleRate: 48_000, channels: 2).validate()
         }
     }

@@ -26,9 +26,14 @@ final class WAVStreamWriter: @unchecked Sendable {
         try fileHandle.write(contentsOf: Self.makeHeader(sampleRate: sampleRate, channels: channels, dataSize: 0))
     }
 
-    func updateFormat(sampleRate: UInt32, channels: UInt16) {
+    /// Updates the WAV header format before any PCM samples have been written.
+    /// Returns `false` and ignores the change if samples are already present.
+    @discardableResult
+    func updateFormat(sampleRate: UInt32, channels: UInt16) -> Bool {
+        guard totalDataBytes == 0 else { return false }
         self.sampleRate = sampleRate
         self.channels = channels
+        return true
     }
 
     func append(samples: [Float]) throws {

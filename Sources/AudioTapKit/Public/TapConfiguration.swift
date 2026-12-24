@@ -39,6 +39,21 @@ public struct TapConfiguration: Sendable, Equatable {
     /// Whether to output audio chunks as interleaved or planar Float32.
     public var outputLayout: AudioChunk.Layout
 
+    /// Whether to automatically tear down and rebuild the active aggregate device when the
+    /// system default output audio device changes (default: `false`).
+    ///
+    /// When `false`, `TapEvent.defaultOutputDeviceChanged` is emitted while the active aggregate
+    /// device remains bound to the output device that was active when the session started.
+    /// When `true`, `AudioTapSession` debounces output-device changes, cleanly tears down the
+    /// previous HAL chain in reverse order, rebuilds on the new default output device while
+    /// preserving stream continuity (`sequenceNumber`), and emits
+    /// `TapEvent.defaultOutputDeviceSwitched` (or `.defaultOutputDeviceSwitchFailed`).
+    public var autoFollowDefaultOutputDevice: Bool
+
+    /// Debounce interval before rebuilding the tap chain after a default output device change
+    /// when `autoFollowDefaultOutputDevice` is `true` (default: 250 ms).
+    public var defaultOutputSwitchDebounce: Duration
+
     public init(
         sampleRate: Double = 48_000,
         channels: UInt32 = 2,
@@ -49,7 +64,9 @@ public struct TapConfiguration: Sendable, Equatable {
         recoveryInitialBackoff: Duration = .milliseconds(200),
         drainInterval: Duration = .milliseconds(5),
         processListDebounce: Duration = .milliseconds(200),
-        outputLayout: AudioChunk.Layout = .interleaved
+        outputLayout: AudioChunk.Layout = .interleaved,
+        autoFollowDefaultOutputDevice: Bool = false,
+        defaultOutputSwitchDebounce: Duration = .milliseconds(250)
     ) {
         self.sampleRate = sampleRate
         self.channels = channels
@@ -61,6 +78,8 @@ public struct TapConfiguration: Sendable, Equatable {
         self.drainInterval = drainInterval
         self.processListDebounce = processListDebounce
         self.outputLayout = outputLayout
+        self.autoFollowDefaultOutputDevice = autoFollowDefaultOutputDevice
+        self.defaultOutputSwitchDebounce = defaultOutputSwitchDebounce
     }
 
     public func validate() throws(AudioTapError) {
@@ -87,6 +106,9 @@ public struct TapConfiguration: Sendable, Equatable {
         }
         if processListDebounce < .zero {
             throw .invalidConfiguration("processListDebounce must be non-negative.")
+        }
+        if defaultOutputSwitchDebounce < .zero {
+            throw .invalidConfiguration("defaultOutputSwitchDebounce must be non-negative.")
         }
     }
 }

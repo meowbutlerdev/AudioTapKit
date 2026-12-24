@@ -46,8 +46,16 @@ public enum TapEvent: Sendable, Equatable {
 
     /// System default output audio device changed.
     ///
-    /// - Note: The active aggregate device remains bound to the default output device that was active
-    ///   when the session started. To follow the new default output device, stop this session and
-    ///   create a new `AudioTapSession`.
+    /// - Note: When `TapConfiguration.autoFollowDefaultOutputDevice` is `false` (default), the active
+    ///   aggregate device remains bound to the default output device that was active when the session
+    ///   started. Enable `autoFollowDefaultOutputDevice` to rebuild onto the new output device
+    ///   automatically without closing `audioChunks` or `events`.
     case defaultOutputDeviceChanged(deviceUID: String)
+
+    /// Active tap chain was cleanly rebuilt onto the new system default output device
+    /// when `TapConfiguration.autoFollowDefaultOutputDevice` is `true`.
+    case defaultOutputDeviceSwitched(deviceUID: String, sampleRate: Double, channels: UInt32)
+
+    /// Automatic rebuild after a default output device change failed; the session has stopped.
+    case defaultOutputDeviceSwitchFailed(deviceUID: String, error: AudioTapError)
 }
