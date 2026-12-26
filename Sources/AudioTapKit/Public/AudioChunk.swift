@@ -98,4 +98,17 @@ public struct AudioChunk: Sendable, Equatable {
         }
         return planar
     }
+
+    /// Converts planar Float32 samples (`[L0..Ln-1, R0..Rn-1, ...]`) into interleaved layout (`[L0, R0, L1, R1, ...]`).
+    public static func planarToInterleaved(_ planar: [Float], channels: Int, frameCount: Int) -> [Float] {
+        guard channels > 1, frameCount > 0 else { return planar }
+        var interleaved = [Float](repeating: 0, count: frameCount * channels)
+        for frame in 0..<frameCount {
+            let base = frame * channels
+            for ch in 0..<channels {
+                interleaved[base + ch] = planar[ch * frameCount + frame]
+            }
+        }
+        return interleaved
+    }
 }

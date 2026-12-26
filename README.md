@@ -34,7 +34,8 @@
 - **Physical microphone coexistence (`MicCoexistenceCoordinator`):** Prevents CoreAudio's infinite hang when starting a physical microphone alongside an active private aggregate tap by pausing the tap IOProc on the HAL queue, running your mic startup closure, and resuming automatically even if it throws.
 - **Drift sync, browser helpers & `coreaudiod` recovery:** Configures the default output device as master clock with `kAudioSubTapDriftCompensationKey: true`, walks macOS `libproc` PPID trees (`ProcessTreeResolver`) so Chrome/Arc/Electron audio helpers are captured and refreshed with debouncing, and recovers from `kAudioHardwarePropertyServiceRestarted` (`DaemonRecoveryManager`) via `invalidateWithoutDestroy()` and exponential backoff.
 - **Deadlock-proof Swift 6 ownership:** Isolates all blocking C HAL calls onto a dedicated serial `HALQueueExecutor` and enforces compile-time single ownership, mid-creation rollback, and strict reverse teardown (`AudioDeviceStop` → `AudioDeviceDestroyIOProcID` → `AudioHardwareDestroyAggregateDevice` → `AudioHardwareDestroyProcessTap`) with `~Copyable` `OwnedHALHandles`.
-- **Zero external dependencies:** `AudioTapKit` links only `CoreAudio`, `AppKit`, and standard C11 (`<stdatomic.h>`). The bundled `audiotap-cli` utility additionally uses `AVFoundation` and `Security`.
+- **Built-in transcription conversion helpers (`AudioChunkConverter`):** Optional zero-dependency `AVFoundation` helpers convert native-rate `AudioChunk` streams directly to 16 kHz mono Float32 (`.whisper16kMono`) or `AVAudioPCMBuffer`, adapting automatically across output device sample-rate switches.
+- **Zero external dependencies:** `AudioTapKit` links only Apple system frameworks (`CoreAudio`, `AppKit`, `AVFoundation`) and standard C11 (`<stdatomic.h>`). The bundled `audiotap-cli` utility additionally uses `Security`.
 
 ## Requirements
 
@@ -178,8 +179,12 @@ try await session.coordinateMicrophoneStart {
     try myMicEngine.start()
 }
 
+let converter = try AudioChunkConverter(targetFormat: .whisper16kMono)
 for await chunk in session.audioChunks {
-    // Process Float32 PCM samples
+    let chunk16k = try converter.convert(chunk)
+    let pcmBuffer = try chunk16k.toAVAudioPCMBuffer()
+    // Feed 16 kHz mono Float32 samples or AVAudioPCMBuffer to your transcription pipeline
+    _ = pcmBuffer
 }
 
 await session.stop()

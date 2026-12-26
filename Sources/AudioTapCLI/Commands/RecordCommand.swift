@@ -184,40 +184,27 @@ enum RecordCommand {
             var totalFrames = 0
             var outputSampleRate = config.sampleRate
             var outputChannels = config.channels
-            var lockedFormat = false
-            var converter: ChunkFormatConverter?
+            var converter: AudioChunkConverter?
             var peak: Float = 0
 
             for await chunk in session.audioChunks {
-                if !lockedFormat {
+                if converter == nil {
                     outputSampleRate = chunk.sampleRate
                     outputChannels = chunk.channels
                     wavWriter.updateFormat(sampleRate: UInt32(outputSampleRate), channels: UInt16(outputChannels))
-                    lockedFormat = true
-                }
-
-                let samplesToWrite: [Float]
-                let framesToWrite: Int
-                if chunk.sampleRate != outputSampleRate || chunk.channels != outputChannels {
-                    if converter == nil || converter?.inputSampleRate != chunk.sampleRate || converter?.inputChannels != chunk.channels {
-                        converter = try ChunkFormatConverter(
-                            inputSampleRate: chunk.sampleRate,
-                            inputChannels: chunk.channels,
-                            outputSampleRate: outputSampleRate,
-                            outputChannels: outputChannels
+                    converter = try AudioChunkConverter(
+                        targetFormat: .init(
+                            sampleRate: outputSampleRate,
+                            channels: outputChannels,
+                            layout: .interleaved
                         )
-                    }
-                    let converted = try converter!.convert(interleavedSamples: chunk.samples, frameCount: chunk.frameCount)
-                    samplesToWrite = converted.samples
-                    framesToWrite = converted.frameCount
-                } else {
-                    samplesToWrite = chunk.samples
-                    framesToWrite = chunk.frameCount
+                    )
                 }
 
-                try wavWriter.append(samples: samplesToWrite)
-                totalFrames += framesToWrite
-                let chunkPeak = samplesToWrite.reduce(Float(0)) { max($0, abs($1)) }
+                let normalized = try converter!.convert(chunk)
+                try wavWriter.append(samples: normalized.samples)
+                totalFrames += normalized.frameCount
+                let chunkPeak = normalized.peakAmplitude
                 if chunkPeak > peak {
                     peak = chunkPeak
                 }
@@ -325,112 +312,4 @@ private actor StopWaitCoordinator {
     }
 }
 
-/// Resamples/remixes interleaved Float32 chunks when `--follow-output` switches to a device
-/// with a different native sample rate or channel count, keeping a single valid WAV stream.
-private final class ChunkFormatConverter {
-    let inputSampleRate: Double
-    let inputChannels: UInt32
-    private let inputFormat: AVAudioFormat
-    private let outputFormat: AVAudioFormat
-    private let converter: AVAudioConverter
 
-    init(
-        inputSampleRate: Double,
-        inputChannels: UInt32,
-        outputSampleRate: Double,
-        outputChannels: UInt32
-    ) throws {
-        guard let inFmt = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: inputSampleRate,
-            channels: AVAudioChannelCount(inputChannels),
-            interleaved: true
-        ),
-        let outFmt = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: outputSampleRate,
-            channels: AVAudioChannelCount(outputChannels),
-            interleaved: true
-        ),
-        let conv = AVAudioConverter(from: inFmt, to: outFmt) else {
-            throw AudioTapError.invalidConfiguration(
-                "Could not initialize audio format converter from \(inputSampleRate) Hz/\(inputChannels)ch to \(outputSampleRate) Hz/\(outputChannels)ch."
-            )
-        }
-        self.inputSampleRate = inputSampleRate
-        self.inputChannels = inputChannels
-        self.inputFormat = inFmt
-        self.outputFormat = outFmt
-        self.converter = conv
-    }
-
-    func convert(interleavedSamples: [Float], frameCount: Int) throws -> (samples: [Float], frameCount: Int) {
-        guard frameCount > 0 else { return ([], 0) }
-        guard let inputBuffer = AVAudioPCMBuffer(
-            pcmFormat: inputFormat,
-            frameCapacity: AVAudioFrameCount(frameCount)
-        ) else {
-            throw AudioTapError.invalidConfiguration("Failed to allocate input conversion buffer.")
-        }
-        inputBuffer.frameLength = AVAudioFrameCount(frameCount)
-
-        let bytesToCopy = interleavedSamples.count * MemoryLayout<Float>.size
-        interleavedSamples.withUnsafeBytes { raw in
-            if let src = raw.baseAddress,
-               let dst = inputBuffer.mutableAudioBufferList.pointee.mBuffers.mData {
-                memcpy(dst, src, bytesToCopy)
-            }
-        }
-
-        let ratio = outputFormat.sampleRate / inputFormat.sampleRate
-        let outputCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(frameCount) * ratio)) + 16))
-        guard let outputBuffer = AVAudioPCMBuffer(
-            pcmFormat: outputFormat,
-            frameCapacity: outputCapacity
-        ) else {
-            throw AudioTapError.invalidConfiguration("Failed to allocate output conversion buffer.")
-        }
-
-        let inputBox = OneShotPCMInputBox(inputBuffer)
-        var nsError: NSError?
-        let status = converter.convert(to: outputBuffer, error: &nsError) { _, outStatus in
-            if let buffer = inputBox.take() {
-                outStatus.pointee = .haveData
-                return buffer
-            }
-            outStatus.pointee = .noDataNow
-            return nil
-        }
-
-        if status == .error {
-            throw AudioTapError.halOperationFailed(
-                operation: "AVAudioConverter.convert(\(nsError?.localizedDescription ?? "unknown"))",
-                status: Int32(nsError?.code ?? -1)
-            )
-        }
-
-        let outFrames = Int(outputBuffer.frameLength)
-        let outSampleCount = outFrames * Int(outputFormat.channelCount)
-        guard outSampleCount > 0,
-              let outPtr = outputBuffer.audioBufferList.pointee.mBuffers.mData?.assumingMemoryBound(to: Float.self) else {
-            return ([], 0)
-        }
-        let convertedSamples = Array(UnsafeBufferPointer(start: outPtr, count: outSampleCount))
-        return (convertedSamples, outFrames)
-    }
-}
-
-/// Transfers a single `AVAudioPCMBuffer` into `AVAudioConverter`'s synchronous `@Sendable` input block
-/// without triggering Swift 6 strict-concurrency capture errors on SDKs where `AVAudioPCMBuffer` is non-`Sendable`.
-private final class OneShotPCMInputBox: @unchecked Sendable {
-    private var buffer: AVAudioPCMBuffer?
-
-    init(_ buffer: AVAudioPCMBuffer) {
-        self.buffer = buffer
-    }
-
-    func take() -> AVAudioPCMBuffer? {
-        defer { buffer = nil }
-        return buffer
-    }
-}
