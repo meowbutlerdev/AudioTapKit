@@ -211,4 +211,36 @@ struct SessionAndValidationTests {
         #expect(activeChunk.peakAmplitude == 0.5)
         #expect(abs(activeChunk.rmsEnergy - 0.5) < 0.0001)
     }
+
+    @Test("TapConfiguration.muteBehavior defaults to .unmuted and forwards .mutedWhenTapped across start and output switches")
+    func muteBehaviorForwardedToHALAndPreservedOnSwitch() async throws {
+        #expect(TapConfiguration().muteBehavior == .unmuted)
+
+        let mock = MockHALBackend(defaultOutputUID: "BuiltInSpeakerDevice")
+        let config = TapConfiguration(
+            drainInterval: .milliseconds(5),
+            autoFollowDefaultOutputDevice: true,
+            defaultOutputSwitchDebounce: .milliseconds(20),
+            muteBehavior: .mutedWhenTapped
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let switchedTask = Task { () -> Bool in
+            for await event in session.events {
+                if case .defaultOutputDeviceSwitched(let uid, _, _) = event, uid == "AirPodsProUID" {
+                    return true
+                }
+            }
+            return false
+        }
+
+        try await session.start()
+        mock.triggerDefaultOutputDeviceChanged(newUID: "AirPodsProUID")
+        let switched = await switchedTask.value
+        await session.stop()
+
+        #expect(switched == true)
+        #expect(mock.createdTapSpecs.count == 2)
+        #expect(mock.createdTapSpecs.allSatisfy { $0.muteBehavior == .mutedWhenTapped })
+    }
 }

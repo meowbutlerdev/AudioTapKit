@@ -9,6 +9,10 @@ public enum TapTarget: Sendable, Equatable, Hashable {
     /// (e.g., `"com.google.Chrome"`), automatically including helper/renderer child processes.
     case application(bundleID: String)
 
+    /// Captures audio from multiple applications identified by their bundle identifiers
+    /// (e.g., `["us.zoom.xos", "com.google.Chrome"]`), automatically including helper/renderer child processes.
+    case applications(bundleIDs: [String])
+
     /// Captures audio from a specific POSIX process ID (and optionally its child helpers
     /// when resolved via `ProcessTreeResolver`).
     case process(pid: pid_t)
@@ -23,6 +27,8 @@ public enum TapTarget: Sendable, Equatable, Hashable {
             return "systemAudio"
         case .application(let bundleID):
             return "application(\(bundleID))"
+        case .applications(let bundleIDs):
+            return "applications(\(bundleIDs.joined(separator: ", ")))"
         case .process(let pid):
             return "process(pid: \(pid))"
         case .excluding(let bundleIDs):

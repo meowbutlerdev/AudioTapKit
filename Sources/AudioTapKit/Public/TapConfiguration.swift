@@ -2,6 +2,16 @@ import Foundation
 
 /// Configuration parameters for `AudioTapSession`.
 public struct TapConfiguration: Sendable, Equatable {
+    /// Controls whether tapped audio continues playing to the system output device.
+    public enum MuteBehavior: Sendable, Equatable, Hashable {
+        /// Tapped audio plays normally to the output device while being captured (default).
+        case unmuted
+
+        /// Tapped audio is muted on the output device while the tap is active
+        /// (`CATapMuteBehavior.mutedWhenTapped`), useful for audio redirection pipelines.
+        case mutedWhenTapped
+    }
+
     /// Expected/fallback sample rate in Hz (default: 48,000 Hz).
     ///
     /// CoreAudio Process Tap captures at the default output device's native sample rate without
@@ -54,6 +64,9 @@ public struct TapConfiguration: Sendable, Equatable {
     /// when `autoFollowDefaultOutputDevice` is `true` (default: 250 ms).
     public var defaultOutputSwitchDebounce: Duration
 
+    /// Controls whether tapped audio plays to the output device or is muted while captured (default: `.unmuted`).
+    public var muteBehavior: MuteBehavior
+
     public init(
         sampleRate: Double = 48_000,
         channels: UInt32 = 2,
@@ -66,7 +79,8 @@ public struct TapConfiguration: Sendable, Equatable {
         processListDebounce: Duration = .milliseconds(200),
         outputLayout: AudioChunk.Layout = .interleaved,
         autoFollowDefaultOutputDevice: Bool = false,
-        defaultOutputSwitchDebounce: Duration = .milliseconds(250)
+        defaultOutputSwitchDebounce: Duration = .milliseconds(250),
+        muteBehavior: MuteBehavior = .unmuted
     ) {
         self.sampleRate = sampleRate
         self.channels = channels
@@ -80,6 +94,7 @@ public struct TapConfiguration: Sendable, Equatable {
         self.outputLayout = outputLayout
         self.autoFollowDefaultOutputDevice = autoFollowDefaultOutputDevice
         self.defaultOutputSwitchDebounce = defaultOutputSwitchDebounce
+        self.muteBehavior = muteBehavior
     }
 
     public func validate() throws(AudioTapError) {

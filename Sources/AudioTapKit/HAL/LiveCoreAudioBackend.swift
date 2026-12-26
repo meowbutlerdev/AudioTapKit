@@ -157,7 +157,12 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
         }
 
         tapDescription.uuid = UUID()
-        tapDescription.muteBehavior = .unmuted
+        switch spec.muteBehavior {
+        case .unmuted:
+            tapDescription.muteBehavior = .unmuted
+        case .mutedWhenTapped:
+            tapDescription.muteBehavior = .mutedWhenTapped
+        }
         tapDescription.isPrivate = true
 
         var tapID = AudioObjectID(kAudioObjectUnknown)

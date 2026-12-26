@@ -36,8 +36,8 @@ Focus on the 80% most-used entry points:
 
 | Symbol / Command | Purpose | Key Options / Notes |
 | :--- | :--- | :--- |
-| `AudioTapSession(target:configuration:)` | Creates a single-use capture session | Targets: `.systemAudio`, `.application(bundleID:)`, `.process(pid:)`, `.excluding(bundleIDs:)` |
-| `TapConfiguration(...)` | Configures capture & recovery | `channels`, `silenceWarningAfter` (default `.seconds(2)`), `autoRecoverOnDaemonRestart`, `autoFollowDefaultOutputDevice` |
+| `AudioTapSession(target:configuration:)` | Creates a single-use capture session | Targets: `.systemAudio`, `.application(bundleID:)`, `.applications(bundleIDs:)`, `.process(pid:)`, `.excluding(bundleIDs:)` |
+| `TapConfiguration(...)` | Configures capture & recovery | `channels`, `silenceWarningAfter` (default `.seconds(2)`), `autoRecoverOnDaemonRestart`, `autoFollowDefaultOutputDevice`, `muteBehavior` (`.unmuted` / `.mutedWhenTapped`) |
 | `session.audioChunks` / `session.events` | Async PCM & lifecycle streams | `Float32` PCM chunks; events include `.suspectedPermissionDeniedOrSilent`, `.ringBufferOverrun`, `.defaultOutputDeviceChanged`, `.defaultOutputDeviceSwitched`, `.daemonRestartRecovered` |
 | `session.coordinateMicrophoneStart { ... }` | Safely starts a physical mic alongside an active tap | Pauses tap IOProc on the HAL queue, runs closure, and resumes automatically even on throw |
 | `audiotap-cli doctor --json` | Checks macOS support, sandbox state, output UID, active audio processes | Supports `--json` for scripts/CI |
