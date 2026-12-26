@@ -81,13 +81,17 @@ enum RecordCommand {
         let withMic: Bool
         let followOutput: Bool
 
+        private static let knownFlags: Set<String> = [
+            "--target", "--duration", "--output", "--with-mic", "--follow-output", "--json"
+        ]
+
         static func parse(_ args: [String]) throws(AudioTapError) -> RecordArguments {
-            let targetRaw = CLIOutput.flagValue("--target", in: args) ?? "system"
-            let durationRaw = CLIOutput.flagValue("--duration", in: args) ?? "5"
+            let targetRaw = try CLIOutput.requiredFlagValue("--target", in: args, knownFlags: knownFlags) ?? "system"
+            let durationRaw = try CLIOutput.requiredFlagValue("--duration", in: args, knownFlags: knownFlags) ?? "5"
             guard let durationSeconds = Double(durationRaw), durationSeconds > 0, durationSeconds.isFinite else {
                 throw AudioTapError.invalidConfiguration("--duration must be a positive finite number of seconds (got '\(durationRaw)').")
             }
-            let outputPath = CLIOutput.flagValue("--output", in: args) ?? "out.wav"
+            let outputPath = try CLIOutput.requiredFlagValue("--output", in: args, knownFlags: knownFlags) ?? "out.wav"
             guard !outputPath.isEmpty else {
                 throw AudioTapError.invalidConfiguration("--output must be a non-empty file path.")
             }
@@ -186,6 +190,8 @@ enum RecordCommand {
             var outputChannels = config.channels
             var converter: AudioChunkConverter?
             var peak: Float = 0
+            var lastHostTime: UInt64 = 0
+            var lastSequenceNumber: UInt64 = 0
 
             for await chunk in session.audioChunks {
                 if converter == nil {
@@ -204,7 +210,20 @@ enum RecordCommand {
                 let normalized = try converter!.convert(chunk)
                 try wavWriter.append(samples: normalized.samples)
                 totalFrames += normalized.frameCount
+                lastHostTime = chunk.hostTime
+                lastSequenceNumber = chunk.sequenceNumber
                 let chunkPeak = normalized.peakAmplitude
+                if chunkPeak > peak {
+                    peak = chunkPeak
+                }
+            }
+            if let trailing = try converter?.finish(
+                hostTime: lastHostTime,
+                sequenceNumber: lastSequenceNumber &+ 1
+            ) {
+                try wavWriter.append(samples: trailing.samples)
+                totalFrames += trailing.frameCount
+                let chunkPeak = trailing.peakAmplitude
                 if chunkPeak > peak {
                     peak = chunkPeak
                 }

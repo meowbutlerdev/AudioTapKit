@@ -165,6 +165,22 @@ struct AudioTapCLITests {
         } catch {
             #expect(error.code == .invalidConfiguration)
         }
+
+        let missingValueCases: [[String]] = [
+            ["--duration"],
+            ["--target"],
+            ["--output"],
+            ["--output", "--json"],
+            ["--target", "--duration", "10"]
+        ]
+        for badArgs in missingValueCases {
+            do {
+                _ = try RecordCommand.RecordArguments.parse(badArgs)
+                Issue.record("Expected invalidConfiguration for missing flag value in \(badArgs)")
+            } catch {
+                #expect(error.code == .invalidConfiguration)
+            }
+        }
     }
 
     // MARK: - JSON Output Format Tests

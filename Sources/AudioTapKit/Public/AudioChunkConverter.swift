@@ -15,11 +15,16 @@ extension AudioChunk {
         guard frameCount >= 0 else {
             throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(frameCount)).")
         }
-        let expectedSampleCount = frameCount * Int(channels)
-        guard samples.count >= expectedSampleCount else {
+        let (expectedSampleCount, overflow) = frameCount.multipliedReportingOverflow(by: Int(channels))
+        guard !overflow, samples.count >= expectedSampleCount else {
             throw .invalidConfiguration(
-                "AudioChunk samples count (\(samples.count)) is smaller than frameCount * channels (\(expectedSampleCount))."
+                overflow
+                    ? "AudioChunk frameCount * channels overflows Int (frameCount=\(frameCount), channels=\(channels))."
+                    : "AudioChunk samples count (\(samples.count)) is smaller than frameCount * channels (\(expectedSampleCount))."
             )
+        }
+        guard let frameLengthUInt32 = AVAudioFrameCount(exactly: frameCount) else {
+            throw .invalidConfiguration("AudioChunk frameCount (\(frameCount)) exceeds AVAudioFrameCount.max.")
         }
 
         guard let format = AVAudioFormat(
@@ -33,11 +38,11 @@ extension AudioChunk {
             )
         }
 
-        let capacity = AVAudioFrameCount(max(frameCount, 1))
+        let capacity = max(frameLengthUInt32, 1)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
             throw .invalidConfiguration("Failed to allocate AVAudioPCMBuffer for \(frameCount) frames.")
         }
-        buffer.frameLength = AVAudioFrameCount(frameCount)
+        buffer.frameLength = frameLengthUInt32
 
         guard frameCount > 0 else {
             return buffer
@@ -149,6 +154,9 @@ public final class AudioChunkConverter: @unchecked Sendable {
     /// Converts `chunk` into `targetFormat`, automatically adapting if the incoming chunk's
     /// sample rate, channel count, or layout changes mid-stream.
     public func convert(_ chunk: AudioChunk) throws(AudioTapError) -> AudioChunk {
+        guard chunk.frameCount >= 0 else {
+            throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(chunk.frameCount)).")
+        }
         guard chunk.frameCount > 0 else {
             return AudioChunk(
                 samples: [],
@@ -158,6 +166,17 @@ public final class AudioChunkConverter: @unchecked Sendable {
                 layout: targetFormat.layout,
                 hostTime: chunk.hostTime,
                 sequenceNumber: chunk.sequenceNumber
+            )
+        }
+        guard chunk.channels >= 1 else {
+            throw .invalidConfiguration("AudioChunk channels must be at least 1 (got \(chunk.channels)).")
+        }
+        let (expectedSampleCount, overflow) = chunk.frameCount.multipliedReportingOverflow(by: Int(chunk.channels))
+        guard !overflow, chunk.samples.count >= expectedSampleCount else {
+            throw .invalidConfiguration(
+                overflow
+                    ? "AudioChunk frameCount * channels overflows Int (frameCount=\(chunk.frameCount), channels=\(chunk.channels))."
+                    : "AudioChunk samples count (\(chunk.samples.count)) is smaller than frameCount * channels (\(expectedSampleCount))."
             )
         }
 
@@ -209,6 +228,9 @@ public final class AudioChunkConverter: @unchecked Sendable {
                     "Could not initialize AVAudioConverter from \(chunk.sampleRate) Hz/\(chunk.channels)ch to \(targetFormat.sampleRate) Hz/\(targetFormat.channels)ch."
                 )
             }
+            if inputBuffer.format.channelCount > outputFormat.channelCount {
+                created.downmix = true
+            }
             cachedInputKey = key
             converter = created
             activeConverter = created
@@ -254,28 +276,7 @@ public final class AudioChunkConverter: @unchecked Sendable {
             )
         }
 
-        let outSamples: [Float]
-        switch targetFormat.layout {
-        case .interleaved:
-            let totalCount = outFrames * Int(targetFormat.channels)
-            guard let ptr = outputBuffer.audioBufferList.pointee.mBuffers.mData?
-                .assumingMemoryBound(to: Float.self) else {
-                throw .halOperationFailed(operation: "AVAudioPCMBuffer.interleavedRead", status: -1)
-            }
-            outSamples = Array(UnsafeBufferPointer(start: ptr, count: totalCount))
-
-        case .planar:
-            guard let channelData = outputBuffer.floatChannelData else {
-                throw .halOperationFailed(operation: "AVAudioPCMBuffer.planarRead", status: -1)
-            }
-            var planar = [Float]()
-            planar.reserveCapacity(outFrames * Int(targetFormat.channels))
-            for ch in 0..<Int(targetFormat.channels) {
-                planar.append(contentsOf: UnsafeBufferPointer(start: channelData[ch], count: outFrames))
-            }
-            outSamples = planar
-        }
-
+        let outSamples = try extractSamples(from: outputBuffer, frameCount: outFrames)
         return AudioChunk(
             samples: outSamples,
             frameCount: outFrames,
@@ -287,11 +288,144 @@ public final class AudioChunkConverter: @unchecked Sendable {
         )
     }
 
+    /// Drains any trailing resampled frames buffered inside `AVAudioConverter` at the end of a
+    /// finite stream by signaling `.endOfStream`, then resets internal converter state.
+    ///
+    /// Call this after the input `AsyncStream<AudioChunk>` completes (for example, before
+    /// finalizing a WAV file or completing a finite transcription buffer). Returns `nil` when
+    /// no active resampler exists or no trailing frames remain.
+    public func finish(
+        hostTime: UInt64 = 0,
+        sequenceNumber: UInt64 = 0
+    ) throws(AudioTapError) -> AudioChunk? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard let activeConverter = converter else {
+            return nil
+        }
+
+        defer {
+            activeConverter.reset()
+            converter = nil
+            cachedInputKey = nil
+        }
+
+        let drainChunkCapacity: AVAudioFrameCount = 4_096
+        guard let outputBuffer = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: drainChunkCapacity
+        ) else {
+            throw .invalidConfiguration("Failed to allocate output AVAudioPCMBuffer for end-of-stream drain.")
+        }
+
+        let channelCount = Int(targetFormat.channels)
+        var totalFrames = 0
+        var interleavedSamples = [Float]()
+        var planarChannels = targetFormat.layout == .planar
+            ? Array(repeating: [Float](), count: channelCount)
+            : []
+
+        while true {
+            outputBuffer.frameLength = 0
+            var nsError: NSError?
+            let status = activeConverter.convert(to: outputBuffer, error: &nsError) { _, outStatus in
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+
+            if status == .error {
+                throw .halOperationFailed(
+                    operation: "AVAudioConverter.finish(\(nsError?.localizedDescription ?? "unknown"))",
+                    status: Int32(nsError?.code ?? -1)
+                )
+            }
+
+            let frames = Int(outputBuffer.frameLength)
+            if frames > 0 {
+                switch targetFormat.layout {
+                case .interleaved:
+                    guard let ptr = outputBuffer.audioBufferList.pointee.mBuffers.mData?
+                        .assumingMemoryBound(to: Float.self) else {
+                        throw .halOperationFailed(operation: "AVAudioPCMBuffer.interleavedRead", status: -1)
+                    }
+                    interleavedSamples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: frames * channelCount))
+
+                case .planar:
+                    guard let channelData = outputBuffer.floatChannelData else {
+                        throw .halOperationFailed(operation: "AVAudioPCMBuffer.planarRead", status: -1)
+                    }
+                    for ch in 0..<channelCount {
+                        planarChannels[ch].append(contentsOf: UnsafeBufferPointer(start: channelData[ch], count: frames))
+                    }
+                }
+                totalFrames += frames
+            }
+
+            if status == .endOfStream || frames == 0 {
+                break
+            }
+        }
+
+        guard totalFrames > 0 else {
+            return nil
+        }
+
+        let finalSamples: [Float]
+        switch targetFormat.layout {
+        case .interleaved:
+            finalSamples = interleavedSamples
+        case .planar:
+            var merged = [Float]()
+            merged.reserveCapacity(totalFrames * channelCount)
+            for ch in 0..<channelCount {
+                merged.append(contentsOf: planarChannels[ch])
+            }
+            finalSamples = merged
+        }
+
+        return AudioChunk(
+            samples: finalSamples,
+            frameCount: totalFrames,
+            channels: targetFormat.channels,
+            sampleRate: targetFormat.sampleRate,
+            layout: targetFormat.layout,
+            hostTime: hostTime,
+            sequenceNumber: sequenceNumber
+        )
+    }
+
     /// Resets the internal `AVAudioConverter` resampler state.
     public func reset() {
         lock.lock()
         converter?.reset()
         lock.unlock()
+    }
+
+    private func extractSamples(
+        from outputBuffer: AVAudioPCMBuffer,
+        frameCount: Int
+    ) throws(AudioTapError) -> [Float] {
+        switch targetFormat.layout {
+        case .interleaved:
+            let totalCount = frameCount * Int(targetFormat.channels)
+            guard let ptr = outputBuffer.audioBufferList.pointee.mBuffers.mData?
+                .assumingMemoryBound(to: Float.self) else {
+                throw .halOperationFailed(operation: "AVAudioPCMBuffer.interleavedRead", status: -1)
+            }
+            return Array(UnsafeBufferPointer(start: ptr, count: totalCount))
+
+        case .planar:
+            guard let channelData = outputBuffer.floatChannelData else {
+                throw .halOperationFailed(operation: "AVAudioPCMBuffer.planarRead", status: -1)
+            }
+            var planar = [Float]()
+            planar.reserveCapacity(frameCount * Int(targetFormat.channels))
+            for ch in 0..<Int(targetFormat.channels) {
+                planar.append(contentsOf: UnsafeBufferPointer(start: channelData[ch], count: frameCount))
+            }
+            return planar
+        }
     }
 }
 

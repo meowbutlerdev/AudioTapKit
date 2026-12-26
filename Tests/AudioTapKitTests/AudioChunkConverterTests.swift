@@ -215,4 +215,138 @@ struct AudioChunkConverterTests {
             #expect(error.code == .invalidConfiguration)
         }
     }
+
+    @Test("AudioChunkConverter rejects truncated sample buffers on fast-path layout conversion instead of trapping")
+    func rejectsTruncatedSamplesOnFastPath() throws {
+        let toPlanar = try AudioChunkConverter(
+            targetFormat: .init(sampleRate: 48_000, channels: 2, layout: .planar)
+        )
+        let truncatedInterleaved = AudioChunk(
+            samples: [0.1],
+            frameCount: 2,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .interleaved,
+            hostTime: 0,
+            sequenceNumber: 0
+        )
+
+        do {
+            _ = try toPlanar.convert(truncatedInterleaved)
+            Issue.record("Expected invalidConfiguration for truncated interleaved samples")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+
+        let toInterleaved = try AudioChunkConverter(
+            targetFormat: .init(sampleRate: 48_000, channels: 2, layout: .interleaved)
+        )
+        let truncatedPlanar = AudioChunk(
+            samples: [0.1, 0.2],
+            frameCount: 2,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .planar,
+            hostTime: 0,
+            sequenceNumber: 1
+        )
+
+        do {
+            _ = try toInterleaved.convert(truncatedPlanar)
+            Issue.record("Expected invalidConfiguration for truncated planar samples")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+    }
+
+    @Test("AudioChunkConverter and toAVAudioPCMBuffer reject overflowing frameCount * channels without trapping")
+    func rejectsOverflowingSampleCount() throws {
+        let converter = try AudioChunkConverter(targetFormat: .whisper16kMono)
+        let overflowingChunk = AudioChunk(
+            samples: [],
+            frameCount: Int.max,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .interleaved,
+            hostTime: 0,
+            sequenceNumber: 0
+        )
+
+        do {
+            _ = try overflowingChunk.toAVAudioPCMBuffer()
+            Issue.record("Expected invalidConfiguration for overflowing toAVAudioPCMBuffer")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+
+        do {
+            _ = try converter.convert(overflowingChunk)
+            Issue.record("Expected invalidConfiguration for overflowing convert")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+    }
+
+    @Test("AudioChunkConverter downmixes distinct stereo channels into mono without dropping right channel")
+    func downmixesRightOnlyStereoToMono() throws {
+        let converter = try AudioChunkConverter(targetFormat: .whisper16kMono)
+        let frameCount = 4_800 // 100 ms at 48 kHz
+        var rightOnlyStereo = [Float](repeating: 0, count: frameCount * 2)
+        for frame in 0..<frameCount {
+            rightOnlyStereo[frame * 2] = 0.0 // Left channel silent
+            rightOnlyStereo[frame * 2 + 1] = 0.5 * Float(sin(2.0 * Double.pi * 440.0 * Double(frame) / 48_000.0))
+        }
+
+        let inputChunk = AudioChunk(
+            samples: rightOnlyStereo,
+            frameCount: frameCount,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .interleaved,
+            hostTime: 10,
+            sequenceNumber: 1
+        )
+
+        let out = try converter.convert(inputChunk)
+        #expect(out.channels == 1)
+        #expect(out.sampleRate == 16_000)
+        // With downmix = true, right-only 0.5 amplitude mixes to ~0.25; with downmix = false it drops to 0.0.
+        #expect(out.peakAmplitude > 0.15)
+        #expect(out.rmsEnergy > 0.1)
+    }
+
+    @Test("AudioChunkConverter.finish drains trailing resampled frames and resets state cleanly")
+    func finishDrainsTrailingResampledFrames() throws {
+        let converter = try AudioChunkConverter(targetFormat: .whisper16kMono)
+
+        // Calling finish() before any resampling returns nil.
+        #expect(try converter.finish() == nil)
+
+        let frameCount = 4_800 // 100 ms at 48 kHz -> 1,600 frames at 16 kHz
+        let inputChunk = AudioChunk(
+            samples: makeSineInterleaved(sampleRate: 48_000, channels: 2, frameCount: frameCount),
+            frameCount: frameCount,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .interleaved,
+            hostTime: 100,
+            sequenceNumber: 5
+        )
+
+        let converted = try converter.convert(inputChunk)
+        let trailing = try converter.finish(hostTime: 101, sequenceNumber: 6)
+
+        let drained = try #require(trailing)
+        #expect(drained.sampleRate == 16_000)
+        #expect(drained.channels == 1)
+        #expect(drained.layout == .interleaved)
+        #expect(drained.hostTime == 101)
+        #expect(drained.sequenceNumber == 6)
+        #expect(drained.frameCount > 0)
+        #expect(drained.samples.count == drained.frameCount)
+        #expect(converted.frameCount + drained.frameCount == 1_600)
+
+        // Subsequent finish() returns nil because state was reset.
+        #expect(try converter.finish() == nil)
+    }
 }
