@@ -39,6 +39,7 @@ Focus on the 80% most-used entry points:
 | `AudioTapSession(target:configuration:)` | Creates a single-use capture session | Targets: `.systemAudio`, `.application(bundleID:)`, `.applications(bundleIDs:)`, `.process(pid:)`, `.excluding(bundleIDs:)` |
 | `TapConfiguration(...)` | Configures capture & recovery | `channels`, `silenceWarningAfter` (default `.seconds(2)`), `autoRecoverOnDaemonRestart`, `autoFollowDefaultOutputDevice`, `muteBehavior` (`.unmuted` / `.mutedWhenTapped`) |
 | `session.audioChunks` / `session.events` | Async PCM & lifecycle streams | `Float32` PCM chunks; events include `.suspectedPermissionDeniedOrSilent`, `.ringBufferOverrun`, `.defaultOutputDeviceChanged`, `.defaultOutputDeviceSwitched`, `.daemonRestartRecovered` |
+| `AudioChunkConverter(targetFormat:)` / `chunk.toAVAudioPCMBuffer()` | Resamples/remixes chunks and bridges to `AVFoundation` | Built-in `.whisper16kMono` preset (16 kHz mono Float32); adapts automatically to mid-stream format changes |
 | `session.coordinateMicrophoneStart { ... }` | Safely starts a physical mic alongside an active tap | Pauses tap IOProc on the HAL queue, runs closure, and resumes automatically even on throw |
 | `audiotap-cli doctor --json` | Checks macOS support, sandbox state, output UID, active audio processes | Supports `--json` for scripts/CI |
 | `audiotap-cli list-apps --json` | Lists active CoreAudio processes with parent bundle IDs | Useful for discovering `--target <bundleID>` |

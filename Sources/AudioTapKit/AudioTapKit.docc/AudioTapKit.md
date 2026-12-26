@@ -42,6 +42,7 @@ for await chunk in session.audioChunks {
 ### Audio Stream and Events
 
 - ``AudioChunk``
+- ``AudioChunkConverter``
 - ``TapEvent``
 
 ### Error Handling

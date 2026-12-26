@@ -82,3 +82,16 @@ try await session.coordinateMicrophoneStart {
     try audioEngine.start()
 }
 ```
+
+## Resampling for Local AI Transcription
+
+CoreAudio Process Tap delivers Float32 PCM at the output device's native sample rate (typically 48 kHz). Use ``AudioChunkConverter`` to resample and downmix chunks to 16 kHz mono for Whisper / MLX / CoreML pipelines, or call ``AudioChunk/toAVAudioPCMBuffer()`` to bridge directly into `AVFoundation`:
+
+```swift
+let converter = try AudioChunkConverter(targetFormat: .whisper16kMono)
+for await chunk in session.audioChunks {
+    let chunk16k = try converter.convert(chunk)
+    let pcmBuffer = try chunk16k.toAVAudioPCMBuffer()
+    _ = pcmBuffer
+}
+```

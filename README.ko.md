@@ -34,7 +34,8 @@
 - **물리 마이크 공존 지원 (`MicCoexistenceCoordinator`):** 프라이빗 어그리게이트 탭 실행 중 물리 마이크 시작 시 발생하는 CoreAudio 무한 대기(Hang)를 방어합니다. `coordinateMicrophoneStart`가 전용 HAL 큐에서 탭 IOProc을 일시 정지한 뒤 마이크를 시작하고, 에러가 발생하더라도 자동으로 탭을 재개합니다.
 - **클록 드리프트 · 브라우저 헬퍼 · `coreaudiod` 복구:** 기본 출력 장치를 마스터 클록으로 설정하고 탭에 `kAudioSubTapDriftCompensationKey: true`를 적용합니다. `ProcessTreeResolver`가 `libproc` PPID 트리를 추적해 Chrome·Arc·Electron 헬퍼 프로세스까지 디바운스 갱신하며, `DaemonRecoveryManager`가 `coreaudiod` 재시작 시 죽은 핸들을 `invalidateWithoutDestroy()`로 폐기한 뒤 지수 백오프로 재구축합니다.
 - **교착 방지 Swift 6 소유권 모델:** 모든 동기 C HAL 호출을 전용 시리얼 `HALQueueExecutor`로 격리하고, Swift 6 `~Copyable` `OwnedHALHandles`로 컴파일 타임 단일 소유권, 생성 실패 롤백, 엄격한 역순 해제(`AudioDeviceStop` → `AudioDeviceDestroyIOProcID` → `AudioHardwareDestroyAggregateDevice` → `AudioHardwareDestroyProcessTap`)를 강제합니다.
-- **외부 의존성 0개:** `AudioTapKit` 라이브러리는 `CoreAudio`, `AppKit`, 표준 C11(`<stdatomic.h>`)만 링크합니다. 내장 `audiotap-cli` 도구는 추가로 `AVFoundation`, `Security`를 사용합니다.
+- **로컬 AI 전사 파이프라인용 변환 헬퍼 (`AudioChunkConverter`):** 외부 의존성 없이 Apple 기본 `AVFoundation`만으로 네이티브 샘플레이트 `AudioChunk`를 16 kHz 모노 Float32(`.whisper16kMono`)로 리샘플링하거나 `AVAudioPCMBuffer`로 바로 변환하며, 출력 장치 전환 시 샘플레이트 변경에도 자동 적응합니다.
+- **외부 의존성 0개:** `AudioTapKit` 라이브러리는 Apple 기본 프레임워크(`CoreAudio`, `AppKit`, `AVFoundation`)와 표준 C11(`<stdatomic.h>`)만 링크합니다. 내장 `audiotap-cli` 도구는 추가로 `Security`를 사용합니다.
 
 ## Requirements
 
@@ -178,8 +179,12 @@ try await session.coordinateMicrophoneStart {
     try myMicEngine.start()
 }
 
+let converter = try AudioChunkConverter(targetFormat: .whisper16kMono)
 for await chunk in session.audioChunks {
-    // Float32 PCM 샘플 처리
+    let chunk16k = try converter.convert(chunk)
+    let pcmBuffer = try chunk16k.toAVAudioPCMBuffer()
+    // 16 kHz 모노 Float32 샘플 또는 AVAudioPCMBuffer를 전사 파이프라인으로 전달
+    _ = pcmBuffer
 }
 
 await session.stop()

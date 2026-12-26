@@ -34,7 +34,8 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("CoreAudio"),
-                .linkedFramework("AppKit")
+                .linkedFramework("AppKit"),
+                .linkedFramework("AVFoundation")
             ]
         ),
         .executableTarget(
