@@ -186,6 +186,10 @@ for await chunk in session.audioChunks {
     // 16 kHz 모노 Float32 샘플 또는 AVAudioPCMBuffer를 전사 파이프라인으로 전달
     _ = pcmBuffer
 }
+if let trailing = try converter.finish() {
+    // 스트림 종료 시 리샘플러 내부에 남은 잔여 프레임 배출
+    _ = trailing
+}
 
 await session.stop()
 await eventTask.value

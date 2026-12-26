@@ -186,6 +186,10 @@ for await chunk in session.audioChunks {
     // Feed 16 kHz mono Float32 samples or AVAudioPCMBuffer to your transcription pipeline
     _ = pcmBuffer
 }
+if let trailing = try converter.finish() {
+    // Drain any remaining resampled frames buffered at end-of-stream
+    _ = trailing
+}
 
 await session.stop()
 await eventTask.value

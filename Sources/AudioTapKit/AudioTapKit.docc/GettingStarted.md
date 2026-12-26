@@ -94,4 +94,7 @@ for await chunk in session.audioChunks {
     let pcmBuffer = try chunk16k.toAVAudioPCMBuffer()
     _ = pcmBuffer
 }
+if let trailing = try converter.finish() {
+    _ = trailing
+}
 ```

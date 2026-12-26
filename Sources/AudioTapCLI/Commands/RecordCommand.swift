@@ -190,6 +190,8 @@ enum RecordCommand {
             var outputChannels = config.channels
             var converter: AudioChunkConverter?
             var peak: Float = 0
+            var lastHostTime: UInt64 = 0
+            var lastSequenceNumber: UInt64 = 0
 
             for await chunk in session.audioChunks {
                 if converter == nil {
@@ -208,7 +210,20 @@ enum RecordCommand {
                 let normalized = try converter!.convert(chunk)
                 try wavWriter.append(samples: normalized.samples)
                 totalFrames += normalized.frameCount
+                lastHostTime = chunk.hostTime
+                lastSequenceNumber = chunk.sequenceNumber
                 let chunkPeak = normalized.peakAmplitude
+                if chunkPeak > peak {
+                    peak = chunkPeak
+                }
+            }
+            if let trailing = try converter?.finish(
+                hostTime: lastHostTime,
+                sequenceNumber: lastSequenceNumber &+ 1
+            ) {
+                try wavWriter.append(samples: trailing.samples)
+                totalFrames += trailing.frameCount
+                let chunkPeak = trailing.peakAmplitude
                 if chunkPeak > peak {
                     peak = chunkPeak
                 }
