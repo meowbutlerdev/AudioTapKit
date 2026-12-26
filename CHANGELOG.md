@@ -5,6 +5,15 @@ All notable changes to `AudioTapKit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0](https://github.com/meowbutlerdev/AudioTapKit/compare/1.1.0...1.2.0) (2026-12-26)
+
+
+### Added
+
+* add AudioChunkConverter and AVAudioPCMBuffer conversion helpers ([#14](https://github.com/meowbutlerdev/AudioTapKit/issues/14)) ([45e913f](https://github.com/meowbutlerdev/AudioTapKit/commit/45e913f6448a9b52b7cd74e9b1145d41a6d96d80))
+* add AudioChunkConverter.finish() drain, enable downmix, and harden validation ([#15](https://github.com/meowbutlerdev/AudioTapKit/issues/15)) ([7ff0a1c](https://github.com/meowbutlerdev/AudioTapKit/commit/7ff0a1c76fb4d064cfd0d6963f4e6d75088ed830))
+* add multi-app capture target and tap muteBehavior option ([#12](https://github.com/meowbutlerdev/AudioTapKit/issues/12)) ([c677462](https://github.com/meowbutlerdev/AudioTapKit/commit/c677462d1780e80847241aeb23e937ca87b2a984))
+
 ## [1.1.0](https://github.com/meowbutlerdev/AudioTapKit/compare/1.0.0...1.1.0) (2026-12-24)
 
 
