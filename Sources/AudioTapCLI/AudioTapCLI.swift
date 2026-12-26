@@ -3,7 +3,7 @@ import Foundation
 
 @main
 struct AudioTapCLI {
-    static let version = "1.1.0" // x-release-please-version
+    static let version = "1.2.0" // x-release-please-version
 
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
