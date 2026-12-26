@@ -53,14 +53,14 @@ enum RecordCommand {
         }
     }
 
-    private struct MicCoexistenceReport: Codable, Sendable {
+    struct MicCoexistenceReport: Codable, Sendable, Equatable {
         let started: Bool
         let framesCaptured: Int
         let peakAmplitude: Float
         let transitionPhases: [String]
     }
 
-    private struct RecordReport: Codable, Sendable {
+    struct RecordReport: Codable, Sendable, Equatable {
         let target: String
         let outputPath: String
         let durationSeconds: Double
@@ -74,29 +74,55 @@ enum RecordCommand {
         let microphoneCoexistence: MicCoexistenceReport?
     }
 
+    struct RecordArguments: Equatable, Sendable {
+        let target: TapTarget
+        let durationSeconds: Double
+        let outputPath: String
+        let withMic: Bool
+        let followOutput: Bool
+
+        static func parse(_ args: [String]) throws(AudioTapError) -> RecordArguments {
+            let targetRaw = CLIOutput.flagValue("--target", in: args) ?? "system"
+            let durationRaw = CLIOutput.flagValue("--duration", in: args) ?? "5"
+            guard let durationSeconds = Double(durationRaw), durationSeconds > 0, durationSeconds.isFinite else {
+                throw AudioTapError.invalidConfiguration("--duration must be a positive finite number of seconds (got '\(durationRaw)').")
+            }
+            let outputPath = CLIOutput.flagValue("--output", in: args) ?? "out.wav"
+            guard !outputPath.isEmpty else {
+                throw AudioTapError.invalidConfiguration("--output must be a non-empty file path.")
+            }
+
+            let target: TapTarget
+            if targetRaw.lowercased() == "system" {
+                target = .systemAudio
+            } else if let pid = pid_t(targetRaw) {
+                target = .process(pid: pid)
+            } else {
+                target = .application(bundleID: targetRaw)
+            }
+
+            return RecordArguments(
+                target: target,
+                durationSeconds: durationSeconds,
+                outputPath: outputPath,
+                withMic: args.contains("--with-mic"),
+                followOutput: args.contains("--follow-output")
+            )
+        }
+    }
+
     static func run(args: [String], asJSON: Bool) async throws {
         guard #available(macOS 14.4, *) else {
             let v = ProcessInfo.processInfo.operatingSystemVersionString
             throw AudioTapError.unsupportedOSVersion(current: v)
         }
 
-        let targetRaw = CLIOutput.flagValue("--target", in: args) ?? "system"
-        let durationRaw = CLIOutput.flagValue("--duration", in: args) ?? "5"
-        guard let durationSeconds = Double(durationRaw), durationSeconds > 0, durationSeconds.isFinite else {
-            throw AudioTapError.invalidConfiguration("--duration must be a positive finite number of seconds (got '\(durationRaw)').")
-        }
-        let outputPath = CLIOutput.flagValue("--output", in: args) ?? "out.wav"
-        let withMic = args.contains("--with-mic")
-        let followOutput = args.contains("--follow-output")
-
-        let target: TapTarget
-        if targetRaw.lowercased() == "system" {
-            target = .systemAudio
-        } else if let pid = pid_t(targetRaw) {
-            target = .process(pid: pid)
-        } else {
-            target = .application(bundleID: targetRaw)
-        }
+        let parsed = try RecordArguments.parse(args)
+        let target = parsed.target
+        let durationSeconds = parsed.durationSeconds
+        let outputPath = parsed.outputPath
+        let withMic = parsed.withMic
+        let followOutput = parsed.followOutput
 
         let config = TapConfiguration(
             sampleRate: 48_000,

@@ -78,7 +78,7 @@ struct AudioTapCLI {
     }
 }
 
-struct AppProcessEntry: Codable, Sendable {
+struct AppProcessEntry: Codable, Sendable, Equatable {
     let objectID: UInt32
     let pid: Int32
     let parentPID: Int32
@@ -87,7 +87,7 @@ struct AppProcessEntry: Codable, Sendable {
     let isRunningOutput: Bool
 }
 
-struct CLIErrorOutput: Codable, Sendable {
+struct CLIErrorOutput: Codable, Sendable, Equatable {
     let code: String
     let osStatus: Int32?
     let cause: String
@@ -102,10 +102,15 @@ enum CLIOutput {
         return args[idx + 1]
     }
 
-    static func printJSON<T: Encodable>(_ value: T) {
+    static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(value), let str = String(data: data, encoding: .utf8) {
+        let data = try encoder.encode(value)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func printJSON<T: Encodable>(_ value: T) {
+        if let str = try? encodeJSON(value) {
             print(str)
         }
     }

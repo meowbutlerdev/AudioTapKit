@@ -3,7 +3,7 @@ import Foundation
 import Security
 
 enum DoctorCommand {
-    private struct DoctorReport: Codable, Sendable {
+    struct DoctorReport: Codable, Sendable, Equatable {
         let macOSVersion: String
         let processTapSupported: Bool
         let isSandboxed: Bool

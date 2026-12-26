@@ -51,7 +51,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AudioTapKitTests",
-            dependencies: ["AudioTapKit", "CAudioTapRT"],
+            dependencies: ["AudioTapKit", "CAudioTapRT", "AudioTapCLI"],
             path: "Tests/AudioTapKitTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
