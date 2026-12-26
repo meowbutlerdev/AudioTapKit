@@ -149,6 +149,9 @@ public final class AudioChunkConverter: @unchecked Sendable {
     /// Converts `chunk` into `targetFormat`, automatically adapting if the incoming chunk's
     /// sample rate, channel count, or layout changes mid-stream.
     public func convert(_ chunk: AudioChunk) throws(AudioTapError) -> AudioChunk {
+        guard chunk.frameCount >= 0 else {
+            throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(chunk.frameCount)).")
+        }
         guard chunk.frameCount > 0 else {
             return AudioChunk(
                 samples: [],
@@ -158,6 +161,15 @@ public final class AudioChunkConverter: @unchecked Sendable {
                 layout: targetFormat.layout,
                 hostTime: chunk.hostTime,
                 sequenceNumber: chunk.sequenceNumber
+            )
+        }
+        guard chunk.channels >= 1 else {
+            throw .invalidConfiguration("AudioChunk channels must be at least 1 (got \(chunk.channels)).")
+        }
+        let expectedSampleCount = chunk.frameCount * Int(chunk.channels)
+        guard chunk.samples.count >= expectedSampleCount else {
+            throw .invalidConfiguration(
+                "AudioChunk samples count (\(chunk.samples.count)) is smaller than frameCount * channels (\(expectedSampleCount))."
             )
         }
 

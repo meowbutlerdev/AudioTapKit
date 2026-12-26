@@ -102,6 +102,24 @@ enum CLIOutput {
         return args[idx + 1]
     }
 
+    static func requiredFlagValue(
+        _ name: String,
+        in args: [String],
+        knownFlags: Set<String>
+    ) throws(AudioTapError) -> String? {
+        guard let idx = args.firstIndex(of: name) else {
+            return nil
+        }
+        guard idx + 1 < args.count else {
+            throw .invalidConfiguration("Missing value for option '\(name)'.")
+        }
+        let value = args[idx + 1]
+        if knownFlags.contains(value) {
+            throw .invalidConfiguration("Missing value for option '\(name)' (found flag '\(value)').")
+        }
+        return value
+    }
+
     static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

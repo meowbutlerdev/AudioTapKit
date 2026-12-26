@@ -215,4 +215,47 @@ struct AudioChunkConverterTests {
             #expect(error.code == .invalidConfiguration)
         }
     }
+
+    @Test("AudioChunkConverter rejects truncated sample buffers on fast-path layout conversion instead of trapping")
+    func rejectsTruncatedSamplesOnFastPath() throws {
+        let toPlanar = try AudioChunkConverter(
+            targetFormat: .init(sampleRate: 48_000, channels: 2, layout: .planar)
+        )
+        let truncatedInterleaved = AudioChunk(
+            samples: [0.1],
+            frameCount: 2,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .interleaved,
+            hostTime: 0,
+            sequenceNumber: 0
+        )
+
+        do {
+            _ = try toPlanar.convert(truncatedInterleaved)
+            Issue.record("Expected invalidConfiguration for truncated interleaved samples")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+
+        let toInterleaved = try AudioChunkConverter(
+            targetFormat: .init(sampleRate: 48_000, channels: 2, layout: .interleaved)
+        )
+        let truncatedPlanar = AudioChunk(
+            samples: [0.1, 0.2],
+            frameCount: 2,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .planar,
+            hostTime: 0,
+            sequenceNumber: 1
+        )
+
+        do {
+            _ = try toInterleaved.convert(truncatedPlanar)
+            Issue.record("Expected invalidConfiguration for truncated planar samples")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+    }
 }
