@@ -115,4 +115,111 @@ struct ProcessTreeResolverTests {
         #expect(sawHALUpdate)
         #expect(mock.offHALQueueViolations.isEmpty)
     }
+
+    @Test("Resolves .applications(bundleIDs:) across multiple apps and child helpers with isExclusive = false")
+    func resolvesMultipleApplicationsTarget() throws {
+        let osTree: [ProcessTreeResolver.OSProcessNode] = [
+            .init(pid: 1000, parentPID: 1, bundleID: "com.google.Chrome"),
+            .init(pid: 1001, parentPID: 1000, bundleID: "com.google.Chrome.helper"),
+            .init(pid: 2000, parentPID: 1, bundleID: "us.zoom.xos"),
+            .init(pid: 2001, parentPID: 2000, bundleID: nil),
+            .init(pid: 3000, parentPID: 1, bundleID: "com.apple.Music")
+        ]
+        let audioProcesses: [HALProcessInfo] = [
+            .init(objectID: 301, pid: 1001, parentPID: 1000, bundleID: "com.google.Chrome.helper"),
+            .init(objectID: 401, pid: 2001, parentPID: 2000, bundleID: nil),
+            .init(objectID: 501, pid: 3000, parentPID: 1, bundleID: "com.apple.Music")
+        ]
+
+        let resolver = ProcessTreeResolver(nodes: osTree)
+        let resolved = try resolver.resolve(
+            target: .applications(bundleIDs: ["us.zoom.xos", "com.google.Chrome"]),
+            audioProcesses: audioProcesses
+        )
+
+        #expect(resolved.isExclusive == false)
+        #expect(Set(resolved.processObjectIDs) == Set([301, 401]))
+        #expect(Set(resolved.matchedPIDs) == Set([1001, 2001]))
+    }
+
+    @Test("Resolves .applications(bundleIDs:) throws invalidConfiguration for empty bundle IDs and targetProcessNotFound when unmatched")
+    func multiApplicationsValidationAndNotFound() {
+        let resolver = ProcessTreeResolver(nodes: [])
+        let audioProcesses: [HALProcessInfo] = [
+            .init(objectID: 501, pid: 3000, parentPID: 1, bundleID: "com.apple.Music")
+        ]
+
+        do {
+            _ = try resolver.resolve(target: .applications(bundleIDs: []), audioProcesses: audioProcesses)
+            Issue.record("Expected invalidConfiguration for empty bundleIDs")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+
+        do {
+            _ = try resolver.resolve(target: .applications(bundleIDs: ["   "]), audioProcesses: audioProcesses)
+            Issue.record("Expected invalidConfiguration for whitespace-only bundleIDs")
+        } catch {
+            #expect(error.code == .invalidConfiguration)
+        }
+
+        do {
+            _ = try resolver.resolve(
+                target: .applications(bundleIDs: ["us.zoom.xos", "com.google.Chrome"]),
+                audioProcesses: audioProcesses
+            )
+            Issue.record("Expected targetProcessNotFound when none of the target apps are active")
+        } catch {
+            #expect(error.code == .targetProcessNotFound)
+        }
+    }
+
+    @Test("Dynamic helper spawn under .applications(bundleIDs:) updates active tap processes")
+    func multiApplicationsDynamicHelperSpawn() async throws {
+        let osTree: [ProcessTreeResolver.OSProcessNode] = [
+            .init(pid: 1000, parentPID: 1, bundleID: "com.google.Chrome"),
+            .init(pid: 1001, parentPID: 1000, bundleID: "com.google.Chrome.helper"),
+            .init(pid: 2000, parentPID: 1, bundleID: "us.zoom.xos"),
+            .init(pid: 2001, parentPID: 2000, bundleID: nil)
+        ]
+        let initialProcesses: [HALProcessInfo] = [
+            .init(objectID: 301, pid: 1001, parentPID: 1000, bundleID: "com.google.Chrome.helper")
+        ]
+        let updatedProcesses: [HALProcessInfo] = [
+            .init(objectID: 301, pid: 1001, parentPID: 1000, bundleID: "com.google.Chrome.helper"),
+            .init(objectID: 401, pid: 2001, parentPID: 2000, bundleID: nil)
+        ]
+
+        let mock = MockHALBackend(processes: initialProcesses)
+        let resolver = ProcessTreeResolver(nodes: osTree)
+        let session = AudioTapSession(
+            target: .applications(bundleIDs: ["us.zoom.xos", "com.google.Chrome"]),
+            configuration: TapConfiguration(drainInterval: .milliseconds(5), processListDebounce: .milliseconds(20)),
+            backend: mock,
+            processResolver: resolver
+        )
+
+        let updateEventTask = Task { () -> TapEvent? in
+            for await event in session.events {
+                if case .targetProcessesUpdated = event {
+                    return event
+                }
+            }
+            return nil
+        }
+
+        try await session.start()
+        mock.setProcesses(updatedProcesses)
+        mock.triggerProcessListChanged()
+
+        let event = await updateEventTask.value
+        await session.stop()
+
+        guard case .targetProcessesUpdated(let pids, let objectIDs) = event else {
+            Issue.record("Expected targetProcessesUpdated event, got \(String(describing: event))")
+            return
+        }
+        #expect(Set(pids) == Set([1001, 2001]))
+        #expect(Set(objectIDs) == Set([301, 401]))
+    }
 }

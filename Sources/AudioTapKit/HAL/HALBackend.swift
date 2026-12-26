@@ -31,18 +31,20 @@ package struct HALTapSpec: Sendable, Equatable {
     package let target: TapTarget
     /// Resolved CoreAudio `AudioObjectID`s of processes to include or exclude.
     package let processObjectIDs: [HALObjectID]
-    /// `true` for `.systemAudio` and `.excluding(bundleIDs:)`, `false` for `.application` / `.process`.
+    /// `true` for `.systemAudio` and `.excluding(bundleIDs:)`, `false` for `.application` / `.applications` / `.process`.
     package let isExclusive: Bool
     package let sampleRate: Double
     package let channels: UInt32
     package let isMono: Bool
+    package let muteBehavior: TapConfiguration.MuteBehavior
 
     package init(
         target: TapTarget,
         processObjectIDs: [HALObjectID],
         isExclusive: Bool,
         sampleRate: Double,
-        channels: UInt32
+        channels: UInt32,
+        muteBehavior: TapConfiguration.MuteBehavior = .unmuted
     ) {
         self.target = target
         self.processObjectIDs = processObjectIDs
@@ -50,6 +52,7 @@ package struct HALTapSpec: Sendable, Equatable {
         self.sampleRate = sampleRate
         self.channels = channels
         self.isMono = channels == 1
+        self.muteBehavior = muteBehavior
     }
 }
 

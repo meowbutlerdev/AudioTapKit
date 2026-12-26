@@ -73,6 +73,23 @@ package struct ProcessTreeResolver: Sendable {
                 isExclusive: false
             )
 
+        case .applications(let bundleIDs):
+            let nonEmpty = bundleIDs
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !nonEmpty.isEmpty else {
+                throw .invalidConfiguration("TapTarget.applications(bundleIDs:) requires at least one non-empty bundle identifier.")
+            }
+            let matched = matchingProcesses(forBundleIDs: nonEmpty, in: audioProcesses)
+            if matched.isEmpty {
+                throw .targetProcessNotFound(target: target.displayDescription)
+            }
+            return ResolvedTapTarget(
+                processObjectIDs: matched.map(\.objectID),
+                matchedPIDs: matched.map(\.pid),
+                isExclusive: false
+            )
+
         case .process(let rootPID):
             let matched = audioProcesses.filter { proc in
                 proc.pid == rootPID || isDescendant(pid: proc.pid, of: rootPID, processTable: audioProcesses)

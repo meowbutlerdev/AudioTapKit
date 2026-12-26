@@ -138,12 +138,13 @@ swift run audiotap-cli record --target com.google.Chrome --duration 5 --output c
 import AudioTapKit
 
 let session = AudioTapSession(
-    target: .application(bundleID: "com.google.Chrome"), // 또는 .systemAudio, .process(pid:), .excluding(bundleIDs:)
+    target: .application(bundleID: "com.google.Chrome"), // 또는 .applications(bundleIDs:), .systemAudio, .process(pid:), .excluding(bundleIDs:)
     configuration: TapConfiguration(
         channels: 2,
         silenceWarningAfter: .seconds(2),
         autoRecoverOnDaemonRestart: true,
-        autoFollowDefaultOutputDevice: true
+        autoFollowDefaultOutputDevice: true,
+        muteBehavior: .unmuted // 오디오 리디렉션 용도라면 .mutedWhenTapped
     )
 )
 

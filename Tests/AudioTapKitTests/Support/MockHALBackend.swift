@@ -31,6 +31,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
     private struct State {
         var operations: [Operation] = []
+        var createdTapSpecs: [HALTapSpec] = []
         var offHALQueueViolations: [String] = []
         var mainThreadViolations: [String] = []
         var deadHandleDestroyViolations: [String] = []
@@ -81,6 +82,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
     var recordedOperations: [Operation] {
         withLock { state.operations }
+    }
+
+    var createdTapSpecs: [HALTapSpec] {
+        withLock { state.createdTapSpecs }
     }
 
     var offHALQueueViolations: [String] {
@@ -255,6 +260,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         return try withLock {
             recordThreadAudit("createProcessTap")
             state.operations.append(.createProcessTap)
+            state.createdTapSpecs.append(spec)
             if state.failStage == .createProcessTap {
                 throw AudioTapError.tapCreationFailed(status: -50)
             }

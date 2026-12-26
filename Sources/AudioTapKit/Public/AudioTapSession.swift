@@ -366,7 +366,8 @@ private actor SessionActor {
                     processObjectIDs: resolved.processObjectIDs,
                     isExclusive: resolved.isExclusive,
                     sampleRate: config.sampleRate,
-                    channels: config.channels
+                    channels: config.channels,
+                    muteBehavior: config.muteBehavior
                 )
 
                 var createdBox: RTBufferBox?
@@ -499,7 +500,7 @@ private actor SessionActor {
         switch target {
         case .systemAudio:
             return
-        case .application, .process, .excluding:
+        case .application, .applications, .process, .excluding:
             break
         }
 
