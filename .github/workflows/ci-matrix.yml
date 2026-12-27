@@ -1,0 +1,107 @@
+name: CI Full Matrix
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.gitignore'
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS 15 / Xcode 16.4
+            os: macos-15
+            developer_dir: /Applications/Xcode_16.4.app/Contents/Developer
+          - label: macOS 15 / Xcode 26.3
+            os: macos-15
+            developer_dir: /Applications/Xcode_26.3.app/Contents/Developer
+          - label: macOS 26 / Xcode 26.6
+            os: macos-26
+            developer_dir: /Applications/Xcode_26.6.app/Contents/Developer
+          - label: Xcode 27 / Xcode 27.2
+            os: xcode-27
+            developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+
+    env:
+      DEVELOPER_DIR: ${{ matrix.developer_dir }}
+
+    steps:
+      - name: Verify Xcode toolchain
+        id: toolchain
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::Expected Xcode at $DEVELOPER_DIR was not found."
+            ls -la /Applications
+            exit 1
+          fi
+          xcodebuild -version
+          swift --version
+          TOOLCHAIN_HASH=$(swift --version | shasum -a 256 | awk '{print substr($1, 1, 16)}')
+          echo "hash=${TOOLCHAIN_HASH}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Restore SwiftPM cache
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ matrix.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            spm-${{ matrix.os }}-${{ steps.toolchain.outputs.hash }}-
+
+      - name: Build (strict warnings check)
+        run: swift build --build-tests --disable-index-store -Xswiftc -warnings-as-errors
+
+      - name: Save SwiftPM cache
+        if: steps.cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ matrix.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
+
+      - name: Run deterministic unit & integration tests
+        run: swift test --skip-build --parallel
+
+      - name: Run Thread Sanitizer suite
+        run: |
+          swift build --build-tests --sanitize=thread --disable-index-store --scratch-path .build-tsan
+          swift test --sanitize=thread --skip-build --parallel --scratch-path .build-tsan
+
+      - name: Verify xcodebuild macOS build
+        run: |
+          xcodebuild build \
+            -scheme AudioTapKit \
+            -destination 'platform=macOS' \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            CODE_SIGNING_ALLOWED=NO \
+            -skipMacroValidation \
+            -skipPackagePluginValidation
