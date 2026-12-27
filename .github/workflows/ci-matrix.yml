@@ -5,8 +5,6 @@ on:
     tags:
       - 'v*'
       - '[0-9]*.[0-9]*.[0-9]*'
-  schedule:
-    - cron: '0 7 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +21,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
           - label: macOS 15 / Xcode 16.4
