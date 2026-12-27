@@ -7,6 +7,8 @@
   <p>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/releases"><img src="https://img.shields.io/github/v/release/meowbutlerdev/AudioTapKit?style=flat" alt="Release" /></a>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/actions"><img src="https://img.shields.io/github/actions/workflow/status/meowbutlerdev/AudioTapKit/ci.yml?style=flat" alt="Build Status" /></a>
+    <a href="https://swiftpackageindex.com/meowbutlerdev/AudioTapKit"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmeowbutlerdev%2FAudioTapKit%2Fbadge%3Ftype%3Dswift-versions" alt="Swift Versions" /></a>
+    <a href="https://swiftpackageindex.com/meowbutlerdev/AudioTapKit"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fmeowbutlerdev%2FAudioTapKit%2Fbadge%3Ftype%3Dplatforms" alt="Platforms" /></a>
     <a href="https://github.com/meowbutlerdev/AudioTapKit/blob/main/LICENSE"><img src="https://img.shields.io/github/license/meowbutlerdev/AudioTapKit?style=flat" alt="License" /></a>
   </p>
 
