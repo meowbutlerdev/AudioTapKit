@@ -2,15 +2,9 @@ name: CI Full Matrix
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
       - '[0-9]*.[0-9]*.[0-9]*'
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
-      - '.gitignore'
   schedule:
     - cron: '0 7 * * *'
   workflow_dispatch:
@@ -29,6 +23,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - label: macOS 15 / Xcode 16.4
