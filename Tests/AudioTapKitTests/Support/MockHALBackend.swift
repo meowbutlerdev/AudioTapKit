@@ -56,7 +56,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
         var failStage: FailStage?
         var remainingStartFailures: Int = 0
+        var remainingListenerInstallFailures: Int = 0
+        var remainingUpdateTapProcessesFailures: Int = 0
         var createTapDelay: Duration? = nil
+        var createTapGate: (entered: DispatchSemaphore, release: DispatchSemaphore)? = nil
 
         var listeners: [HALListenerToken: (
             onProcessListChanged: @Sendable () -> Void,
@@ -124,12 +127,24 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         withLock { state.createTapDelay = delay }
     }
 
+    func setCreateTapGate(entered: DispatchSemaphore, release: DispatchSemaphore) {
+        withLock { state.createTapGate = (entered, release) }
+    }
+
     func setFailStage(_ stage: FailStage?) {
         withLock { state.failStage = stage }
     }
 
     func setRemainingStartFailures(_ count: Int) {
         withLock { state.remainingStartFailures = count }
+    }
+
+    func setRemainingListenerInstallFailures(_ count: Int) {
+        withLock { state.remainingListenerInstallFailures = count }
+    }
+
+    func setRemainingUpdateTapProcessesFailures(_ count: Int) {
+        withLock { state.remainingUpdateTapProcessesFailures = count }
     }
 
     func setProcesses(_ processes: [HALProcessInfo]) {
@@ -250,7 +265,15 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
     }
 
     func createProcessTap(spec: HALTapSpec) throws -> HALTapHandle {
-        let delay = withLock { state.createTapDelay }
+        let (delay, gate) = withLock { () -> (Duration?, (entered: DispatchSemaphore, release: DispatchSemaphore)?) in
+            let g = state.createTapGate
+            state.createTapGate = nil
+            return (state.createTapDelay, g)
+        }
+        if let gate {
+            gate.entered.signal()
+            gate.release.wait()
+        }
         if let delay {
             let seconds = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
             if seconds > 0 {
@@ -373,9 +396,13 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         processObjectIDs: [HALObjectID],
         isExclusive: Bool
     ) throws {
-        withLock {
+        try withLock {
             recordThreadAudit("updateTapProcesses")
             state.operations.append(.updateTapProcesses(tapID, processObjectIDs, isExclusive))
+            if state.remainingUpdateTapProcessesFailures > 0 {
+                state.remainingUpdateTapProcessesFailures -= 1
+                throw AudioTapError.halOperationFailed(operation: "updateTapProcesses(Mock)", status: -56)
+            }
         }
     }
 
@@ -384,8 +411,12 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         onDefaultOutputChanged: @escaping @Sendable () -> Void,
         onServiceRestarted: @escaping @Sendable () -> Void
     ) throws -> HALListenerToken {
-        withLock {
+        try withLock {
             recordThreadAudit("installSystemListeners")
+            if state.remainingListenerInstallFailures > 0 {
+                state.remainingListenerInstallFailures -= 1
+                throw AudioTapError.halOperationFailed(operation: "AddListener(Mock)", status: -55)
+            }
             let token = HALListenerToken()
             state.listeners[token] = (onProcessListChanged, onDefaultOutputChanged, onServiceRestarted)
             return token

@@ -1,5 +1,6 @@
 import CAudioTapRT
 import Foundation
+import os
 
 /// Sendable ownership box for the C11 SPSC ring buffer and RT IOProc context.
 ///
@@ -9,6 +10,10 @@ import Foundation
 /// - `destroy()` is called strictly AFTER `OwnedHALHandles.teardown` (or `invalidateWithoutDestroy`)
 ///   and AFTER the `DrainLoop` task has exited, guaranteeing zero use-after-free.
 final class RTBufferBox: @unchecked Sendable {
+    /// Establishes a TSan-visible happens-before edge across GCD <-> Swift Concurrency handoffs
+    /// (`libswift_Concurrency.dylib` is not TSan-instrumented on macOS). Never touched on the RT thread.
+    private static let handoffLock = OSAllocatedUnfairLock()
+
     let ring: OpaquePointer
     let rtContext: OpaquePointer
     let channels: UInt32
@@ -21,7 +26,13 @@ final class RTBufferBox: @unchecked Sendable {
         channels: UInt32,
         isNonInterleaved: Bool
     ) throws(AudioTapError) {
-        let bytesPerFrame = channels * UInt32(MemoryLayout<Float>.size)
+        guard channels >= 1 else {
+            throw .ringBufferAllocationFailed()
+        }
+        let (bytesPerFrame, overflow) = channels.multipliedReportingOverflow(by: UInt32(MemoryLayout<Float>.size))
+        guard !overflow else {
+            throw .ringBufferAllocationFailed()
+        }
         guard let ring = atk_ring_create(capacityBytes, bytesPerFrame) else {
             throw .ringBufferAllocationFailed()
         }
@@ -33,6 +44,11 @@ final class RTBufferBox: @unchecked Sendable {
         self.rtContext = ctx
         self.channels = channels
         self.bytesPerFrame = bytesPerFrame
+        Self.synchronizeHandoff()
+    }
+
+    static func synchronizeHandoff() {
+        handoffLock.withLock {}
     }
 
     func setActive(_ active: Bool) {
@@ -57,6 +73,7 @@ final class RTBufferBox: @unchecked Sendable {
     }
 
     func destroy() {
+        Self.synchronizeHandoff()
         guard !isDestroyed else { return }
         isDestroyed = true
         atk_rt_context_destroy(rtContext)

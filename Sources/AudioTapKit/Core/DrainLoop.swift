@@ -17,6 +17,7 @@ final class DrainLoop: Sendable {
         eventContinuation: AsyncStream<TapEvent>.Continuation
     ) {
         self.task = Task.detached(priority: .userInitiated) { () -> UInt64 in
+            RTBufferBox.synchronizeHandoff()
             let maxReadFrames = 4096
             var scratch = [Float](repeating: 0, count: maxReadFrames * Int(channels))
             var sequence = startingSequence
@@ -101,6 +102,7 @@ final class DrainLoop: Sendable {
                 )
             }
 
+            RTBufferBox.synchronizeHandoff()
             return sequence
         }
     }

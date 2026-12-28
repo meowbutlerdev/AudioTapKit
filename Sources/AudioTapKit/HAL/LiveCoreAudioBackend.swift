@@ -95,10 +95,11 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
             )
         }
 
+        let actualCount = min(objectIDs.count, Int(dataSize) / MemoryLayout<AudioObjectID>.size)
         var results: [HALProcessInfo] = []
-        results.reserveCapacity(objectIDs.count)
+        results.reserveCapacity(actualCount)
 
-        for objID in objectIDs {
+        for objID in objectIDs.prefix(actualCount) {
             var pid: pid_t = 0
             var pidSize = UInt32(MemoryLayout<pid_t>.size)
             var pidAddr = AudioObjectPropertyAddress(
@@ -123,7 +124,7 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
             )
             _ = AudioObjectGetPropertyData(objID, &runningAddr, 0, nil, &runningSize, &runningOutput)
 
-            let ppid = ProcessTreeResolver.liveParentPID(of: pid) ?? 0
+            let ppid = HALProcessUtility.liveParentPID(of: pid) ?? 0
             results.append(
                 HALProcessInfo(
                     objectID: objID,
@@ -239,9 +240,9 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
         let isFloat32PCM = asbd.mFormatID == kAudioFormatLinearPCM
             && (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
             && asbd.mBitsPerChannel == 32
-        guard isFloat32PCM else {
+        guard isFloat32PCM, (1...64).contains(asbd.mChannelsPerFrame) else {
             throw AudioTapError.halOperationFailed(
-                operation: "kAudioDevicePropertyStreamFormat(unsupported formatID=\(asbd.mFormatID), flags=\(asbd.mFormatFlags), bits=\(asbd.mBitsPerChannel))",
+                operation: "kAudioDevicePropertyStreamFormat(unsupported formatID=\(asbd.mFormatID), flags=\(asbd.mFormatFlags), bits=\(asbd.mBitsPerChannel), channels=\(asbd.mChannelsPerFrame))",
                 status: kAudioDeviceUnsupportedFormatError
             )
         }

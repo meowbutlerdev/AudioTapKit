@@ -222,4 +222,19 @@ struct ProcessTreeResolverTests {
         #expect(Set(pids) == Set([1001, 2001]))
         #expect(Set(objectIDs) == Set([301, 401]))
     }
+
+    @Test("ProcessTreeResolver helper bundle prefix check enforces dot segment boundary")
+    func helperPrefixRequiresSegmentBoundary() throws {
+        let audioProcesses: [HALProcessInfo] = [
+            .init(objectID: 1, pid: 100, parentPID: 1, bundleID: "com.example.app.helper"),
+            .init(objectID: 2, pid: 101, parentPID: 1, bundleID: "com.example.app.helper.renderer"),
+            .init(objectID: 3, pid: 102, parentPID: 1, bundleID: "com.example.app.helper2")
+        ]
+        let resolver = ProcessTreeResolver(nodes: [])
+        let resolved = try resolver.resolve(
+            target: .application(bundleID: "com.example.app"),
+            audioProcesses: audioProcesses
+        )
+        #expect(Set(resolved.processObjectIDs) == Set([1, 2]))
+    }
 }

@@ -349,4 +349,39 @@ struct AudioChunkConverterTests {
         // Subsequent finish() returns nil because state was reset.
         #expect(try converter.finish() == nil)
     }
+
+    @Test("AudioChunkConverter clears stale resampler state when switching to fast-path matching format")
+    func clearsStaleConverterOnFastPathSwitch() throws {
+        let converter = try AudioChunkConverter(
+            targetFormat: .init(sampleRate: 48_000, channels: 2, layout: .interleaved)
+        )
+
+        // First convert a 44.1 kHz chunk so an internal AVAudioConverter is created and primed.
+        let chunk44k = AudioChunk(
+            samples: makeSineInterleaved(sampleRate: 44_100, channels: 2, frameCount: 2_205),
+            frameCount: 2_205,
+            channels: 2,
+            sampleRate: 44_100,
+            layout: .interleaved,
+            hostTime: 1,
+            sequenceNumber: 0
+        )
+        _ = try converter.convert(chunk44k)
+
+        // Switch to 48 kHz stereo (matches targetFormat -> hits fast path).
+        let chunk48k = AudioChunk(
+            samples: makeSineInterleaved(sampleRate: 48_000, channels: 2, frameCount: 480),
+            frameCount: 480,
+            channels: 2,
+            sampleRate: 48_000,
+            layout: .interleaved,
+            hostTime: 2,
+            sequenceNumber: 1
+        )
+        let out = try converter.convert(chunk48k)
+        #expect(out == chunk48k)
+
+        // finish() must return nil instead of draining stale 44.1 kHz frames.
+        #expect(try converter.finish() == nil)
+    }
 }

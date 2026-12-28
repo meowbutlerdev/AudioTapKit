@@ -494,4 +494,197 @@ struct TrapDefenseTests {
         #expect(mock.offHALQueueViolations.isEmpty)
         #expect(mock.mainThreadViolations.isEmpty)
     }
+
+    @Test("Trap 4: coreaudiod recovery cleans up HAL chain when installSystemListeners fails before retrying")
+    func daemonRecoveryCleansUpChainWhenListenerInstallFails() async throws {
+        let mock = MockHALBackend()
+        let config = TapConfiguration(
+            autoRecoverOnDaemonRestart: true,
+            maxRecoveryAttempts: 3,
+            recoveryInitialBackoff: .milliseconds(10),
+            drainInterval: .milliseconds(5)
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        let recoveryTask = Task { () -> [TapEvent] in
+            var collected: [TapEvent] = []
+            for await event in session.events {
+                collected.append(event)
+                if case .daemonRestartRecovered = event {
+                    break
+                }
+            }
+            return collected
+        }
+
+        try await session.start()
+        mock.setRemainingListenerInstallFailures(1)
+        mock.simulateDaemonRestart()
+
+        let events = await recoveryTask.value
+        #expect(events.contains(.daemonRestartDetected))
+        #expect(events.contains(.daemonRestartRecovered(attempt: 2)))
+        #expect(mock.activeTapCount == 1)
+        #expect(mock.activeAggregateCount == 1)
+        #expect(mock.isAnyTapIOProcRunning == true)
+
+        await session.stop()
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+        #expect(mock.offHALQueueViolations.isEmpty)
+    }
+
+    @Test("Trap 4: stop() awaits in-flight coreaudiod recovery before returning with zero leaked handles")
+    func stopAwaitsInFlightDaemonRecovery() async throws {
+        final class AtomicFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var flag = false
+
+            var value: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return flag
+            }
+
+            func setTrue() {
+                lock.lock()
+                flag = true
+                lock.unlock()
+            }
+        }
+
+        let mock = MockHALBackend()
+        let config = TapConfiguration(
+            autoRecoverOnDaemonRestart: true,
+            maxRecoveryAttempts: 3,
+            recoveryInitialBackoff: .milliseconds(5),
+            drainInterval: .milliseconds(5)
+        )
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        try await session.start()
+
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        mock.setCreateTapGate(entered: entered, release: release)
+        mock.simulateDaemonRestart()
+
+        // Wait deterministically until recoveryTask has entered createProcessTap().
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                entered.wait()
+                continuation.resume()
+            }
+        }
+
+        let stopCompleted = AtomicFlag()
+        let stopTask = Task {
+            await session.stop()
+            stopCompleted.setTrue()
+        }
+
+        // While createProcessTap() is still gated, stop() must remain pending awaiting recoveryTask.
+        try await Task.sleep(for: .milliseconds(25))
+        #expect(stopCompleted.value == false)
+
+        release.signal()
+        await stopTask.value
+
+        #expect(stopCompleted.value == true)
+        #expect(await session.state == .stopped)
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.isAnyTapIOProcRunning == false)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+        #expect(mock.offHALQueueViolations.isEmpty)
+    }
+
+    @Test("Trap 4 + Exclusion: failed exclusion refresh during recovery retries after transitioning to running")
+    func excludingRecoveryFailureRetriesAfterTransitionToRunning() async throws {
+        let initialProcess = HALProcessInfo(
+            objectID: 1001,
+            pid: 1001,
+            bundleID: "com.example.other",
+            isRunningOutput: true
+        )
+        let mock = MockHALBackend(processes: [initialProcess])
+        let config = TapConfiguration(
+            autoRecoverOnDaemonRestart: true,
+            maxRecoveryAttempts: 3,
+            recoveryInitialBackoff: .milliseconds(5),
+            drainInterval: .milliseconds(5)
+        )
+        let session = AudioTapSession(
+            target: .excluding(bundleIDs: ["com.example.secret"]),
+            configuration: config,
+            backend: mock
+        )
+
+        let eventsTask = Task { () -> [TapEvent] in
+            var collected: [TapEvent] = []
+            for await event in session.events {
+                collected.append(event)
+                if case .targetProcessesUpdated(let pids, let objectIDs) = event,
+                   pids == [777], objectIDs == [777] {
+                    break
+                }
+            }
+            return collected
+        }
+
+        try await session.start()
+
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        mock.setCreateTapGate(entered: entered, release: release)
+        mock.simulateDaemonRestart()
+
+        // Wait until recovery rebuild has already enumerated processes and entered createProcessTap().
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                entered.wait()
+                continuation.resume()
+            }
+        }
+
+        // A new excluded process launches during recovery, and the immediate post-rebuild update fails once.
+        let secretProcess = HALProcessInfo(
+            objectID: 777,
+            pid: 777,
+            bundleID: "com.example.secret",
+            isRunningOutput: true
+        )
+        mock.setProcesses([initialProcess, secretProcess])
+        mock.setRemainingUpdateTapProcessesFailures(1)
+        release.signal()
+
+        let events = await eventsTask.value
+        #expect(events.contains(.daemonRestartDetected))
+        #expect(events.contains(.daemonRestartRecovered(attempt: 1)))
+        #expect(events.contains(.targetProcessesUpdated(pids: [777], objectIDs: [777])))
+
+        let appliedExclusion = mock.recordedOperations.contains { op in
+            if case .updateTapProcesses(_, let ids, let isExclusive) = op {
+                return ids == [777] && isExclusive
+            }
+            return false
+        }
+        #expect(appliedExclusion)
+
+        await session.stop()
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+        #expect(mock.offHALQueueViolations.isEmpty)
+    }
+
+    @Test("System audio target skips listAudioProcesses HAL enumeration on startup")
+    func systemAudioSkipsProcessListEnumeration() async throws {
+        let mock = MockHALBackend()
+        let session = AudioTapSession(target: .systemAudio, backend: mock)
+        try await session.start()
+        #expect(!mock.recordedOperations.contains(.listAudioProcesses))
+        await session.stop()
+    }
 }

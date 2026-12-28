@@ -85,6 +85,23 @@ struct AppProcessEntry: Codable, Sendable, Equatable {
     let bundleID: String?
     let resolvedAppBundleID: String?
     let isRunningOutput: Bool
+
+    static func makeEntries(
+        from processes: [HALProcessInfo],
+        resolver: ProcessTreeResolver
+    ) -> [AppProcessEntry] {
+        let resolvedBundles = resolver.effectiveBundleIDs(for: processes)
+        return processes.map { proc in
+            AppProcessEntry(
+                objectID: proc.objectID,
+                pid: proc.pid,
+                parentPID: proc.parentPID,
+                bundleID: proc.bundleID,
+                resolvedAppBundleID: resolvedBundles[proc.objectID],
+                isRunningOutput: proc.isRunningOutput
+            )
+        }
+    }
 }
 
 struct CLIErrorOutput: Codable, Sendable, Equatable {
@@ -107,15 +124,24 @@ enum CLIOutput {
         in args: [String],
         knownFlags: Set<String>
     ) throws(AudioTapError) -> String? {
+        let cliRemediation = "Run `audiotap-cli --help` to see valid command options and argument syntax."
         guard let idx = args.firstIndex(of: name) else {
             return nil
         }
         guard idx + 1 < args.count else {
-            throw .invalidConfiguration("Missing value for option '\(name)'.")
+            throw .invalidConfiguration(
+                "Missing value for option '\(name)'.",
+                causePrefix: "Invalid CLI argument",
+                remediation: cliRemediation
+            )
         }
         let value = args[idx + 1]
         if knownFlags.contains(value) {
-            throw .invalidConfiguration("Missing value for option '\(name)' (found flag '\(value)').")
+            throw .invalidConfiguration(
+                "Missing value for option '\(name)' (found flag '\(value)').",
+                causePrefix: "Invalid CLI argument",
+                remediation: cliRemediation
+            )
         }
         return value
     }
