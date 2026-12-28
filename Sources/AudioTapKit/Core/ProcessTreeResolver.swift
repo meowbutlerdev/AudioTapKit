@@ -78,7 +78,11 @@ package struct ProcessTreeResolver: Sendable {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             guard !nonEmpty.isEmpty else {
-                throw .invalidConfiguration("TapTarget.applications(bundleIDs:) requires at least one non-empty bundle identifier.")
+                throw .invalidConfiguration(
+                    "TapTarget.applications(bundleIDs:) requires at least one non-empty bundle identifier.",
+                    causePrefix: "Invalid TapTarget",
+                    remediation: "Provide at least one non-empty bundle identifier in TapTarget.applications(bundleIDs:)."
+                )
             }
             let matched = matchingProcesses(forBundleIDs: nonEmpty, in: audioProcesses)
             if matched.isEmpty {
@@ -91,8 +95,9 @@ package struct ProcessTreeResolver: Sendable {
             )
 
         case .process(let rootPID):
+            let byPID = Dictionary(audioProcesses.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
             let matched = audioProcesses.filter { proc in
-                proc.pid == rootPID || isDescendant(pid: proc.pid, of: rootPID, processTable: audioProcesses)
+                proc.pid == rootPID || isDescendant(pid: proc.pid, of: rootPID, byPID: byPID)
             }
             if matched.isEmpty {
                 throw .targetProcessNotFound(target: target.displayDescription)
@@ -119,13 +124,35 @@ package struct ProcessTreeResolver: Sendable {
         for process: HALProcessInfo,
         audioProcesses: [HALProcessInfo]
     ) -> String? {
+        let byPID = Dictionary(audioProcesses.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        return effectiveBundleID(for: process, byPID: byPID)
+    }
+
+    /// Batch-resolves effective root application bundle IDs for all processes in O(N) time.
+    package func effectiveBundleIDs(
+        for audioProcesses: [HALProcessInfo]
+    ) -> [HALObjectID: String] {
+        let byPID = Dictionary(audioProcesses.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        var resolved: [HALObjectID: String] = [:]
+        resolved.reserveCapacity(audioProcesses.count)
+        for proc in audioProcesses {
+            if let bundle = effectiveBundleID(for: proc, byPID: byPID) {
+                resolved[proc.objectID] = bundle
+            }
+        }
+        return resolved
+    }
+
+    private func effectiveBundleID(
+        for process: HALProcessInfo,
+        byPID: [pid_t: HALProcessInfo]
+    ) -> String? {
         if let direct = process.bundleID, !direct.isEmpty {
             return direct
         }
         if let appBundle = bundleIDLookup(process.pid), !appBundle.isEmpty {
             return appBundle
         }
-        let byPID = Dictionary(audioProcesses.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         var current = process.parentPID > 0 ? process.parentPID : (parentPIDLookup(process.pid) ?? 0)
         var visited: Set<pid_t> = [process.pid]
         var depth = 0
@@ -191,8 +218,11 @@ package struct ProcessTreeResolver: Sendable {
         if targets.contains(candidate) {
             return true
         }
-        for target in targets where candidate.hasPrefix(target + ".helper") {
-            return true
+        for target in targets {
+            let helperPrefix = target + ".helper"
+            if candidate == helperPrefix || candidate.hasPrefix(helperPrefix + ".") {
+                return true
+            }
         }
         return false
     }
@@ -200,9 +230,8 @@ package struct ProcessTreeResolver: Sendable {
     private func isDescendant(
         pid: pid_t,
         of ancestorPID: pid_t,
-        processTable: [HALProcessInfo]
+        byPID: [pid_t: HALProcessInfo]
     ) -> Bool {
-        let byPID = Dictionary(processTable.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         var current = byPID[pid]?.parentPID ?? parentPIDLookup(pid) ?? 0
         var visited: Set<pid_t> = [pid]
         var depth = 0
@@ -219,11 +248,6 @@ package struct ProcessTreeResolver: Sendable {
 
     /// Queries the POSIX parent PID (PPID) of `pid` using macOS `proc_pidinfo(PROC_PIDTBSDINFO)`.
     package static func liveParentPID(of pid: pid_t) -> pid_t? {
-        guard pid > 1 else { return nil }
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        let result = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
-        guard result == size else { return nil }
-        return pid_t(info.pbi_ppid)
+        HALProcessUtility.liveParentPID(of: pid)
     }
 }

@@ -81,19 +81,48 @@ enum RecordCommand {
         let withMic: Bool
         let followOutput: Bool
 
-        private static let knownFlags: Set<String> = [
-            "--target", "--duration", "--output", "--with-mic", "--follow-output", "--json"
+        private static let valueFlags: Set<String> = [
+            "--target", "--duration", "--output"
         ]
+        private static let booleanFlags: Set<String> = [
+            "--with-mic", "--follow-output", "--json"
+        ]
+        private static let knownFlags: Set<String> = valueFlags.union(booleanFlags)
 
         static func parse(_ args: [String]) throws(AudioTapError) -> RecordArguments {
+            let cliRemediation = "Run `audiotap-cli --help` to see supported `record` options."
+            var idx = 0
+            while idx < args.count {
+                let arg = args[idx]
+                if valueFlags.contains(arg) {
+                    idx += 2
+                } else if booleanFlags.contains(arg) {
+                    idx += 1
+                } else {
+                    throw .invalidConfiguration(
+                        "Unknown option or unexpected argument '\(arg)'.",
+                        causePrefix: "Invalid CLI argument",
+                        remediation: cliRemediation
+                    )
+                }
+            }
+
             let targetRaw = try CLIOutput.requiredFlagValue("--target", in: args, knownFlags: knownFlags) ?? "system"
             let durationRaw = try CLIOutput.requiredFlagValue("--duration", in: args, knownFlags: knownFlags) ?? "5"
             guard let durationSeconds = Double(durationRaw), durationSeconds > 0, durationSeconds.isFinite else {
-                throw AudioTapError.invalidConfiguration("--duration must be a positive finite number of seconds (got '\(durationRaw)').")
+                throw .invalidConfiguration(
+                    "--duration must be a positive finite number of seconds (got '\(durationRaw)').",
+                    causePrefix: "Invalid CLI argument",
+                    remediation: cliRemediation
+                )
             }
             let outputPath = try CLIOutput.requiredFlagValue("--output", in: args, knownFlags: knownFlags) ?? "out.wav"
             guard !outputPath.isEmpty else {
-                throw AudioTapError.invalidConfiguration("--output must be a non-empty file path.")
+                throw .invalidConfiguration(
+                    "--output must be a non-empty file path.",
+                    causePrefix: "Invalid CLI argument",
+                    remediation: cliRemediation
+                )
             }
 
             let target: TapTarget
@@ -185,51 +214,56 @@ enum RecordCommand {
         }
 
         let captureTask = Task { () throws -> (Int, Double, UInt32, Float) in
-            var totalFrames = 0
-            var outputSampleRate = config.sampleRate
-            var outputChannels = config.channels
-            var converter: AudioChunkConverter?
-            var peak: Float = 0
-            var lastHostTime: UInt64 = 0
-            var lastSequenceNumber: UInt64 = 0
+            do {
+                var totalFrames = 0
+                var outputSampleRate = config.sampleRate
+                var outputChannels = config.channels
+                var converter: AudioChunkConverter?
+                var peak: Float = 0
+                var lastHostTime: UInt64 = 0
+                var lastSequenceNumber: UInt64 = 0
 
-            for await chunk in session.audioChunks {
-                if converter == nil {
-                    outputSampleRate = chunk.sampleRate
-                    outputChannels = chunk.channels
-                    wavWriter.updateFormat(sampleRate: UInt32(outputSampleRate), channels: UInt16(outputChannels))
-                    converter = try AudioChunkConverter(
-                        targetFormat: .init(
-                            sampleRate: outputSampleRate,
-                            channels: outputChannels,
-                            layout: .interleaved
+                for await chunk in session.audioChunks {
+                    if converter == nil {
+                        outputSampleRate = chunk.sampleRate
+                        outputChannels = chunk.channels
+                        wavWriter.updateFormat(sampleRate: UInt32(outputSampleRate), channels: UInt16(outputChannels))
+                        converter = try AudioChunkConverter(
+                            targetFormat: .init(
+                                sampleRate: outputSampleRate,
+                                channels: outputChannels,
+                                layout: .interleaved
+                            )
                         )
-                    )
-                }
+                    }
 
-                let normalized = try converter!.convert(chunk)
-                try wavWriter.append(samples: normalized.samples)
-                totalFrames += normalized.frameCount
-                lastHostTime = chunk.hostTime
-                lastSequenceNumber = chunk.sequenceNumber
-                let chunkPeak = normalized.peakAmplitude
-                if chunkPeak > peak {
-                    peak = chunkPeak
+                    let normalized = try converter!.convert(chunk)
+                    try wavWriter.append(samples: normalized.samples)
+                    totalFrames += normalized.frameCount
+                    lastHostTime = chunk.hostTime
+                    lastSequenceNumber = chunk.sequenceNumber
+                    let chunkPeak = normalized.peakAmplitude
+                    if chunkPeak > peak {
+                        peak = chunkPeak
+                    }
                 }
-            }
-            if let trailing = try converter?.finish(
-                hostTime: lastHostTime,
-                sequenceNumber: lastSequenceNumber &+ 1
-            ) {
-                try wavWriter.append(samples: trailing.samples)
-                totalFrames += trailing.frameCount
-                let chunkPeak = trailing.peakAmplitude
-                if chunkPeak > peak {
-                    peak = chunkPeak
+                if let trailing = try converter?.finish(
+                    hostTime: lastHostTime,
+                    sequenceNumber: lastSequenceNumber &+ 1
+                ) {
+                    try wavWriter.append(samples: trailing.samples)
+                    totalFrames += trailing.frameCount
+                    let chunkPeak = trailing.peakAmplitude
+                    if chunkPeak > peak {
+                        peak = chunkPeak
+                    }
                 }
+                try wavWriter.finalize()
+                return (totalFrames, outputSampleRate, outputChannels, peak)
+            } catch {
+                await stopWaitFlag.signalStop()
+                throw error
             }
-            try wavWriter.finalize()
-            return (totalFrames, outputSampleRate, outputChannels, peak)
         }
 
         let micProbe = withMic ? MicCaptureProbe() : nil
@@ -251,8 +285,8 @@ enum RecordCommand {
         } catch {
             _ = micProbe?.stopAndSummary()
             await session.stop()
-            captureTask.cancel()
-            statsTask.cancel()
+            _ = try? await captureTask.value
+            _ = await statsTask.value
             throw error
         }
 

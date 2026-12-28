@@ -6,25 +6,28 @@ extension AudioChunk {
     ///
     /// Preserves `sampleRate`, `channels`, and `layout` (interleaved vs. non-interleaved/planar).
     public func toAVAudioPCMBuffer() throws(AudioTapError) -> AVAudioPCMBuffer {
+        let chunkRemediation = "Ensure AudioChunk has finite sampleRate > 0, channels >= 1, non-negative frameCount, and samples.count >= frameCount * channels."
         guard sampleRate > 0, sampleRate.isFinite else {
-            throw .invalidConfiguration("AudioChunk sampleRate must be positive and finite (got \(sampleRate)).")
+            throw .invalidConfiguration("AudioChunk sampleRate must be positive and finite (got \(sampleRate)).", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
         guard channels >= 1 else {
-            throw .invalidConfiguration("AudioChunk channels must be at least 1 (got \(channels)).")
+            throw .invalidConfiguration("AudioChunk channels must be at least 1 (got \(channels)).", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
         guard frameCount >= 0 else {
-            throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(frameCount)).")
+            throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(frameCount)).", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
         let (expectedSampleCount, overflow) = frameCount.multipliedReportingOverflow(by: Int(channels))
         guard !overflow, samples.count >= expectedSampleCount else {
             throw .invalidConfiguration(
                 overflow
                     ? "AudioChunk frameCount * channels overflows Int (frameCount=\(frameCount), channels=\(channels))."
-                    : "AudioChunk samples count (\(samples.count)) is smaller than frameCount * channels (\(expectedSampleCount))."
+                    : "AudioChunk samples count (\(samples.count)) is smaller than frameCount * channels (\(expectedSampleCount)).",
+                causePrefix: "Invalid AudioChunk",
+                remediation: chunkRemediation
             )
         }
         guard let frameLengthUInt32 = AVAudioFrameCount(exactly: frameCount) else {
-            throw .invalidConfiguration("AudioChunk frameCount (\(frameCount)) exceeds AVAudioFrameCount.max.")
+            throw .invalidConfiguration("AudioChunk frameCount (\(frameCount)) exceeds AVAudioFrameCount.max.", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
 
         guard let format = AVAudioFormat(
@@ -34,13 +37,15 @@ extension AudioChunk {
             interleaved: layout == .interleaved
         ) else {
             throw .invalidConfiguration(
-                "Could not create AVAudioFormat for \(sampleRate) Hz, \(channels)ch, layout=\(layout)."
+                "Could not create AVAudioFormat for \(sampleRate) Hz, \(channels)ch, layout=\(layout).",
+                causePrefix: "Invalid AudioChunk",
+                remediation: chunkRemediation
             )
         }
 
         let capacity = max(frameLengthUInt32, 1)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
-            throw .invalidConfiguration("Failed to allocate AVAudioPCMBuffer for \(frameCount) frames.")
+            throw .invalidConfiguration("Failed to allocate AVAudioPCMBuffer for \(frameCount) frames.", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
         buffer.frameLength = frameLengthUInt32
 
@@ -126,14 +131,19 @@ public final class AudioChunkConverter: @unchecked Sendable {
     /// Throws `AudioTapError.invalidConfiguration` if `sampleRate` is not positive/finite
     /// or `channels` is less than 1.
     public init(targetFormat: TargetFormat) throws(AudioTapError) {
+        let formatRemediation = "Ensure TargetFormat.sampleRate is a positive finite number and TargetFormat.channels >= 1."
         guard targetFormat.sampleRate > 0, targetFormat.sampleRate.isFinite else {
             throw .invalidConfiguration(
-                "TargetFormat.sampleRate must be a positive finite number (got \(targetFormat.sampleRate))."
+                "TargetFormat.sampleRate must be a positive finite number (got \(targetFormat.sampleRate)).",
+                causePrefix: "Invalid TargetFormat",
+                remediation: formatRemediation
             )
         }
         guard targetFormat.channels >= 1 else {
             throw .invalidConfiguration(
-                "TargetFormat.channels must be at least 1 (got \(targetFormat.channels))."
+                "TargetFormat.channels must be at least 1 (got \(targetFormat.channels)).",
+                causePrefix: "Invalid TargetFormat",
+                remediation: formatRemediation
             )
         }
         guard let outFormat = AVAudioFormat(
@@ -143,7 +153,9 @@ public final class AudioChunkConverter: @unchecked Sendable {
             interleaved: targetFormat.layout == .interleaved
         ) else {
             throw .invalidConfiguration(
-                "Could not construct output AVAudioFormat for \(targetFormat.sampleRate) Hz, \(targetFormat.channels)ch."
+                "Could not construct output AVAudioFormat for \(targetFormat.sampleRate) Hz, \(targetFormat.channels)ch.",
+                causePrefix: "Invalid TargetFormat",
+                remediation: formatRemediation
             )
         }
 
@@ -154,8 +166,9 @@ public final class AudioChunkConverter: @unchecked Sendable {
     /// Converts `chunk` into `targetFormat`, automatically adapting if the incoming chunk's
     /// sample rate, channel count, or layout changes mid-stream.
     public func convert(_ chunk: AudioChunk) throws(AudioTapError) -> AudioChunk {
+        let chunkRemediation = "Ensure AudioChunk has channels >= 1, non-negative frameCount, and samples.count >= frameCount * channels."
         guard chunk.frameCount >= 0 else {
-            throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(chunk.frameCount)).")
+            throw .invalidConfiguration("AudioChunk frameCount must be non-negative (got \(chunk.frameCount)).", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
         guard chunk.frameCount > 0 else {
             return AudioChunk(
@@ -169,19 +182,29 @@ public final class AudioChunkConverter: @unchecked Sendable {
             )
         }
         guard chunk.channels >= 1 else {
-            throw .invalidConfiguration("AudioChunk channels must be at least 1 (got \(chunk.channels)).")
+            throw .invalidConfiguration("AudioChunk channels must be at least 1 (got \(chunk.channels)).", causePrefix: "Invalid AudioChunk", remediation: chunkRemediation)
         }
         let (expectedSampleCount, overflow) = chunk.frameCount.multipliedReportingOverflow(by: Int(chunk.channels))
         guard !overflow, chunk.samples.count >= expectedSampleCount else {
             throw .invalidConfiguration(
                 overflow
                     ? "AudioChunk frameCount * channels overflows Int (frameCount=\(chunk.frameCount), channels=\(chunk.channels))."
-                    : "AudioChunk samples count (\(chunk.samples.count)) is smaller than frameCount * channels (\(expectedSampleCount))."
+                    : "AudioChunk samples count (\(chunk.samples.count)) is smaller than frameCount * channels (\(expectedSampleCount)).",
+                causePrefix: "Invalid AudioChunk",
+                remediation: chunkRemediation
             )
         }
 
         // Fast path when sample rate and channel count already match.
         if chunk.sampleRate == targetFormat.sampleRate && chunk.channels == targetFormat.channels {
+            lock.lock()
+            if let existing = converter {
+                existing.reset()
+                converter = nil
+                cachedInputKey = nil
+            }
+            lock.unlock()
+
             if chunk.layout == targetFormat.layout {
                 return chunk
             }

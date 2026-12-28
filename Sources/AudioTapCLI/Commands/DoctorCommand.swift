@@ -50,16 +50,7 @@ enum DoctorCommand {
                 notes.append("Could not resolve default output audio device UID.")
             }
 
-            entries = procs.map { proc in
-                AppProcessEntry(
-                    objectID: proc.objectID,
-                    pid: proc.pid,
-                    parentPID: proc.parentPID,
-                    bundleID: proc.bundleID,
-                    resolvedAppBundleID: resolver.effectiveBundleID(for: proc, audioProcesses: procs),
-                    isRunningOutput: proc.isRunningOutput
-                )
-            }
+            entries = AppProcessEntry.makeEntries(from: procs, resolver: resolver)
         }
 
         let report = DoctorReport(

@@ -56,6 +56,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
         var failStage: FailStage?
         var remainingStartFailures: Int = 0
+        var remainingListenerInstallFailures: Int = 0
         var createTapDelay: Duration? = nil
 
         var listeners: [HALListenerToken: (
@@ -130,6 +131,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
     func setRemainingStartFailures(_ count: Int) {
         withLock { state.remainingStartFailures = count }
+    }
+
+    func setRemainingListenerInstallFailures(_ count: Int) {
+        withLock { state.remainingListenerInstallFailures = count }
     }
 
     func setProcesses(_ processes: [HALProcessInfo]) {
@@ -384,8 +389,12 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         onDefaultOutputChanged: @escaping @Sendable () -> Void,
         onServiceRestarted: @escaping @Sendable () -> Void
     ) throws -> HALListenerToken {
-        withLock {
+        try withLock {
             recordThreadAudit("installSystemListeners")
+            if state.remainingListenerInstallFailures > 0 {
+                state.remainingListenerInstallFailures -= 1
+                throw AudioTapError.halOperationFailed(operation: "AddListener(Mock)", status: -55)
+            }
             let token = HALListenerToken()
             state.listeners[token] = (onProcessListChanged, onDefaultOutputChanged, onServiceRestarted)
             return token

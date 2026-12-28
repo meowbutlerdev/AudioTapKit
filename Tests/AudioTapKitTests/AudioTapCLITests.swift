@@ -105,6 +105,39 @@ struct AudioTapCLITests {
         #expect(readUInt32LE(data, at: 40) == 0)
     }
 
+    @Test("WAVStreamWriter sets 0600 permissions and refuses to follow symlinks")
+    func wavStreamWriterPermissionsAndSymlinkDefense() throws {
+        let normalURL = makeTempWAVURL(name: "perms-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: normalURL) }
+
+        let writer = try WAVStreamWriter(url: normalURL, sampleRate: 48_000, channels: 2)
+        try writer.finalize()
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: normalURL.path)
+        let posixPerms = try #require(attrs[.posixPermissions] as? NSNumber).intValue
+        #expect((posixPerms & 0o777) == 0o600)
+
+        // Symlink target must not be overwritten when output path is a symlink
+        let targetURL = makeTempWAVURL(name: "target-\(UUID().uuidString)")
+        let symlinkURL = makeTempWAVURL(name: "symlink-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: symlinkURL)
+            try? FileManager.default.removeItem(at: targetURL)
+        }
+
+        let sentinel = Data("do-not-overwrite".utf8)
+        try sentinel.write(to: targetURL)
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: targetURL)
+
+        do {
+            _ = try WAVStreamWriter(url: symlinkURL, sampleRate: 48_000, channels: 2)
+            Issue.record("Expected WAVStreamWriter to reject symlink destination")
+        } catch let error as POSIXError {
+            #expect(error.code == .ELOOP)
+        }
+        #expect(try Data(contentsOf: targetURL) == sentinel)
+    }
+
     // MARK: - CLI Argument Parsing Tests
 
     @Test("CLIOutput.flagValue extracts values and safely returns nil when missing or trailing")
@@ -179,6 +212,21 @@ struct AudioTapCLITests {
                 Issue.record("Expected invalidConfiguration for missing flag value in \(badArgs)")
             } catch {
                 #expect(error.code == .invalidConfiguration)
+            }
+        }
+
+        let unknownArgCases: [[String]] = [
+            ["--dur", "10"],
+            ["--unknown-flag"],
+            ["unexpected-positional"]
+        ]
+        for badArgs in unknownArgCases {
+            do {
+                _ = try RecordCommand.RecordArguments.parse(badArgs)
+                Issue.record("Expected invalidConfiguration for unknown arg in \(badArgs)")
+            } catch {
+                #expect(error.code == .invalidConfiguration)
+                #expect(error.remediation.contains("audiotap-cli --help"))
             }
         }
     }

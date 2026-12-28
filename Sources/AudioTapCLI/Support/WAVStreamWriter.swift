@@ -1,9 +1,13 @@
+import Darwin
 import Foundation
 
 /// Streaming IEEE Float32 WAV file writer with O(1) memory footprint.
 ///
 /// Writes a 44-byte placeholder header on creation, streams PCM chunks directly to disk,
 /// and patches RIFF/data chunk sizes in place on `finalize()`.
+///
+/// Security: Opens the destination path with `O_NOFOLLOW` and `0600` permissions so symlinks
+/// cannot be abused for arbitrary file overwrite and captured audio is owner-readable only.
 ///
 /// Invariant: After initialization, all writes and `finalize()` are performed sequentially
 /// by a single consumer task.
@@ -18,12 +22,18 @@ final class WAVStreamWriter: @unchecked Sendable {
         self.sampleRate = sampleRate
         self.channels = channels
 
-        let fm = FileManager.default
-        if !fm.createFile(atPath: url.path, contents: nil) {
-            throw CocoaError(.fileWriteUnknown)
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        self.fileHandle = try FileHandle(forWritingTo: url)
-        try fileHandle.write(contentsOf: Self.makeHeader(sampleRate: sampleRate, channels: channels, dataSize: 0))
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: Self.makeHeader(sampleRate: sampleRate, channels: channels, dataSize: 0))
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        self.fileHandle = handle
     }
 
     /// Updates the WAV header format before any PCM samples have been written.

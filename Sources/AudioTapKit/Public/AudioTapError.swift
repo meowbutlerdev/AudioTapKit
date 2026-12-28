@@ -78,6 +78,18 @@ public struct AudioTapError: Error, LocalizedError, CustomStringConvertible, Sen
         )
     }
 
+    package static func invalidConfiguration(
+        _ detail: String,
+        causePrefix: String,
+        remediation: String
+    ) -> AudioTapError {
+        AudioTapError(
+            code: .invalidConfiguration,
+            cause: "\(causePrefix): \(detail)",
+            remediation: remediation
+        )
+    }
+
     public static func invalidState(_ detail: String) -> AudioTapError {
         AudioTapError(
             code: .invalidState,

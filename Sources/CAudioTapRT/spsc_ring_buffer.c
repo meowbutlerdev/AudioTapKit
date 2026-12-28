@@ -44,10 +44,11 @@ atk_ring_buffer_t *atk_ring_create(size_t min_capacity_bytes, uint32_t bytes_per
         return NULL;
     }
 
-    atk_ring_buffer_t *rb = (atk_ring_buffer_t *)calloc(1, sizeof(atk_ring_buffer_t));
-    if (rb == NULL) {
+    atk_ring_buffer_t *rb = NULL;
+    if (posix_memalign((void **)&rb, ATK_CACHE_LINE_SIZE, sizeof(atk_ring_buffer_t)) != 0 || rb == NULL) {
         return NULL;
     }
+    memset(rb, 0, sizeof(atk_ring_buffer_t));
 
     uint8_t *buf = (uint8_t *)calloc(capacity, sizeof(uint8_t));
     if (buf == NULL) {
@@ -167,15 +168,17 @@ uint32_t atk_ring_bytes_per_frame(const atk_ring_buffer_t *rb) {
 }
 
 size_t atk_ring_available_read(const atk_ring_buffer_t *rb) {
-    const uint64_t w = atomic_load_explicit(&rb->write_index, memory_order_acquire);
     const uint64_t r = atomic_load_explicit(&rb->read_index, memory_order_acquire);
-    return (size_t)(w - r);
+    const uint64_t w = atomic_load_explicit(&rb->write_index, memory_order_acquire);
+    if (w <= r) {
+        return 0;
+    }
+    const uint64_t diff = w - r;
+    return diff > rb->capacity ? rb->capacity : (size_t)diff;
 }
 
 size_t atk_ring_available_write(const atk_ring_buffer_t *rb) {
-    const uint64_t w = atomic_load_explicit(&rb->write_index, memory_order_acquire);
-    const uint64_t r = atomic_load_explicit(&rb->read_index, memory_order_acquire);
-    return rb->capacity - (size_t)(w - r);
+    return rb->capacity - atk_ring_available_read(rb);
 }
 
 uint64_t atk_ring_dropped_frames(const atk_ring_buffer_t *rb) {

@@ -21,7 +21,13 @@ final class RTBufferBox: @unchecked Sendable {
         channels: UInt32,
         isNonInterleaved: Bool
     ) throws(AudioTapError) {
-        let bytesPerFrame = channels * UInt32(MemoryLayout<Float>.size)
+        guard channels >= 1 else {
+            throw .ringBufferAllocationFailed()
+        }
+        let (bytesPerFrame, overflow) = channels.multipliedReportingOverflow(by: UInt32(MemoryLayout<Float>.size))
+        guard !overflow else {
+            throw .ringBufferAllocationFailed()
+        }
         guard let ring = atk_ring_create(capacityBytes, bytesPerFrame) else {
             throw .ringBufferAllocationFailed()
         }
