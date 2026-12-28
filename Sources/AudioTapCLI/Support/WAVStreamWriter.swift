@@ -26,6 +26,11 @@ final class WAVStreamWriter: @unchecked Sendable {
         guard fd >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        guard Darwin.fchmod(fd, 0o600) == 0 else {
+            let err = POSIXErrorCode(rawValue: errno) ?? .EIO
+            Darwin.close(fd)
+            throw POSIXError(err)
+        }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
             try handle.write(contentsOf: Self.makeHeader(sampleRate: sampleRate, channels: channels, dataSize: 0))

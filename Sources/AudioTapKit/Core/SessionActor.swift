@@ -64,6 +64,7 @@ actor SessionActor {
     private var isSwitchingOutputDevice: Bool = false
     private var isCoordinatingMicrophone: Bool = false
     private var pendingOutputDeviceSwitch: Bool = false
+    private var pendingProcessRefreshAfterRecovery: Bool = false
     private var currentMasterClockDeviceUID: String?
     private var lastResolvedObjectIDs: [HALObjectID] = []
     private var nextSequenceNumber: UInt64 = 0
@@ -162,6 +163,7 @@ actor SessionActor {
         outputSwitchDebounceTask?.cancel()
         outputSwitchDebounceTask = nil
         pendingOutputDeviceSwitch = false
+        pendingProcessRefreshAfterRecovery = false
         let activeSwitch = outputSwitchTask
         outputSwitchTask = nil
         let activeRecovery = recoveryTask
@@ -401,13 +403,17 @@ actor SessionActor {
     // MARK: - Dynamic HAL Event Handlers
 
     private func handleProcessListChanged() {
-        guard state == .running else { return }
         switch target {
         case .systemAudio:
             return
         case .application, .applications, .process, .excluding:
             break
         }
+        if state == .recovering {
+            pendingProcessRefreshAfterRecovery = true
+            return
+        }
+        guard state == .running else { return }
 
         processDebounceTask?.cancel()
         let debounce = configuration.processListDebounce
@@ -461,13 +467,17 @@ actor SessionActor {
         case .failed:
             // For .excluding targets, retry transient HAL update failures with bounded backoff
             // instead of silently failing open and continuing to capture excluded processes.
-            if case .excluding = target, retryAttempt < 3, state == .running {
-                let nextAttempt = retryAttempt + 1
-                processDebounceTask?.cancel()
-                processDebounceTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return }
-                    await self?.refreshTargetProcesses(retryAttempt: nextAttempt)
+            if case .excluding = target, retryAttempt < 3 {
+                if state == .running {
+                    let nextAttempt = retryAttempt + 1
+                    processDebounceTask?.cancel()
+                    processDebounceTask = Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(100))
+                        guard !Task.isCancelled else { return }
+                        await self?.refreshTargetProcesses(retryAttempt: nextAttempt)
+                    }
+                } else if allowRecovering && state == .recovering {
+                    pendingProcessRefreshAfterRecovery = true
                 }
             }
         case .unchanged:
@@ -663,7 +673,17 @@ actor SessionActor {
         guard state == .recovering else { return }
         if recovered {
             state = .running
+            if pendingProcessRefreshAfterRecovery {
+                pendingProcessRefreshAfterRecovery = false
+                processDebounceTask?.cancel()
+                processDebounceTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                    await self?.refreshTargetProcesses(retryAttempt: 1)
+                }
+            }
         } else {
+            pendingProcessRefreshAfterRecovery = false
             state = .stopped
             eventContinuation.yield(.stopped)
             chunkContinuation.finish()

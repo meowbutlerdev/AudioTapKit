@@ -117,6 +117,18 @@ struct AudioTapCLITests {
         let posixPerms = try #require(attrs[.posixPermissions] as? NSNumber).intValue
         #expect((posixPerms & 0o777) == 0o600)
 
+        // Overwriting an existing world-readable 0644 file must tighten its permissions to 0600
+        let existingURL = makeTempWAVURL(name: "existing-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: existingURL) }
+        try Data("old".utf8).write(to: existingURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: existingURL.path)
+
+        let overwriteWriter = try WAVStreamWriter(url: existingURL, sampleRate: 48_000, channels: 2)
+        try overwriteWriter.finalize()
+        let overwriteAttrs = try FileManager.default.attributesOfItem(atPath: existingURL.path)
+        let overwritePerms = try #require(overwriteAttrs[.posixPermissions] as? NSNumber).intValue
+        #expect((overwritePerms & 0o777) == 0o600)
+
         // Symlink target must not be overwritten when output path is a symlink
         let targetURL = makeTempWAVURL(name: "target-\(UUID().uuidString)")
         let symlinkURL = makeTempWAVURL(name: "symlink-\(UUID().uuidString)")
