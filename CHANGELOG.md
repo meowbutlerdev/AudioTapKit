@@ -5,6 +5,13 @@ All notable changes to `AudioTapKit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1](https://github.com/meowbutlerdev/AudioTapKit/compare/1.2.0...1.2.1) (2026-12-28)
+
+
+### Fixed
+
+* harden recovery lifecycle, RT buffer alignment, CLI file security, and CI pinning ([#20](https://github.com/meowbutlerdev/AudioTapKit/issues/20)) ([dc09256](https://github.com/meowbutlerdev/AudioTapKit/commit/dc09256146bdacc6c91f818701719e6b31a911a6))
+
 ## [1.2.0](https://github.com/meowbutlerdev/AudioTapKit/compare/1.1.0...1.2.0) (2026-12-26)
 
 
