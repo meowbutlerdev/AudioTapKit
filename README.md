@@ -15,6 +15,7 @@
   <p>
     <a href="https://github.com/meowbutlerdev/AudioTapKit#quick-start">Quick Start</a> ·
     <a href="https://github.com/meowbutlerdev/AudioTapKit#usage">Usage</a> ·
+    <a href="https://swiftpackageindex.com/meowbutlerdev/AudioTapKit/documentation">Documentation</a> ·
     <a href="https://github.com/meowbutlerdev/AudioTapKit/issues">Issues</a> ·
     <a href="https://github.com/meowbutlerdev/AudioTapKit/releases">Changelog</a>
   </p>
