@@ -24,7 +24,7 @@ Run these commands to verify changes before finishing any task:
 - **Teardown & Dead Daemon Invariants:** `OwnedHALHandles.teardown(using:)` must execute strictly in order: `1. stopIOProc` → `2. destroyIOProc` → `3. destroyAggregateDevice` → `4. destroyProcessTap` (rolling back partial creation in reverse order). After `kAudioHardwarePropertyServiceRestarted`, discard dead `AudioObjectID`s via `invalidateWithoutDestroy()` without calling `stopIOProc` or `destroy*`.
 - **Branching & Releases:** `main` is the single long-lived branch (both latest development and release branch) and is protected. Always cut a short-lived branch from `main` (e.g., `feat/...`, `fix/...`) and merge via Pull Request after the required `verify` CI check passes.
 - **Commits & Versioning:** Follow Conventional Commits (`feat:`, `fix:`, `perf:`, `deprecated:`, `removed:`, `security:`, `docs:`, etc.). Versions (`Sources/AudioTapCLI/AudioTapCLI.swift`, `.release-please-manifest.json`) and `CHANGELOG.md` are automated by Release Please (`.github/workflows/release-please.yml`) on `main` (`include-v-in-tag: false` for SwiftPM).
-- **Docs Links:** Always use absolute GitHub URLs in public markdown docs so links do not break outside GitHub.
+- **Docs Links:** For links to files, sections, or images within this repository in public markdown docs, use absolute GitHub URLs instead of relative paths so they do not break outside GitHub. External third-party URLs (e.g., Swift Package Index, official docs) should keep their own direct URLs.
 
 ## Boundaries
 - **Always:**
@@ -33,7 +33,7 @@ Run these commands to verify changes before finishing any task:
   - Keep changes scoped to the requested task; avoid unrelated refactoring.
   - Add or update deterministic tests in `Tests/AudioTapKitTests/` using `MockHALBackend` so CI passes without audio permissions.
   - Read existing sibling modules before creating new patterns.
-  - Keep `README.md`, `README.ko.md`, and `skills/audiotapkit/SKILL.md` in sync whenever public APIs, CLI flags, entitlements, or breaking behaviors change.
+  - Keep `README.md`, all localized README variants (`README.*.md`, if present), and `skills/audiotapkit/SKILL.md` in sync whenever public APIs, CLI flags, entitlements, or breaking behaviors change.
 - **Ask First:**
   - Adding any external SwiftPM dependency (library is intentionally zero-dependency).
   - Modifying public `Sendable` API signatures under `Sources/AudioTapKit/Public/` or `.github/workflows/ci.yml`.

@@ -41,5 +41,5 @@
 - [ ] PR is focused on a single, well-scoped change.
 - [ ] All real-time safety, HAL queue isolation, teardown order, and SPM compatibility invariants are preserved.
 - [ ] All tests, strict warning checks, and Thread Sanitizer checks pass locally.
-- [ ] Public docs ([README.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.md), [README.ko.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.ko.md), examples, or [skills/audiotapkit/SKILL.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md)) are updated if public behavior changed.
+- [ ] Public docs ([README.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/README.md), localized `README.*.md` if present, examples, or [skills/audiotapkit/SKILL.md](https://github.com/meowbutlerdev/AudioTapKit/blob/main/skills/audiotapkit/SKILL.md)) are updated if public behavior changed.
 - [ ] I did **not** manually edit version numbers or `CHANGELOG.md` (handled by Release Please).
