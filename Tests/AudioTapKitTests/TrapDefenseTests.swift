@@ -73,7 +73,7 @@ struct TrapDefenseTests {
             #expect(error.code == .microphoneCoexistenceViolation)
         }
 
-        // 2. Coordinated mic start MUST succeed with exact [stopIOProc -> startPhysicalMicrophone -> startIOProc] order
+        // 2. Coordinated mic start MUST succeed with exact [stopIOProc -> startPhysicalMicrophone -> startIOProc -> deviceInputStreamFormat] order
         mock.resetRecordedOperations()
         let micStarted: Bool = try await session.coordinateMicrophoneStart {
             try mock.simulatePhysicalMicrophoneStart()
@@ -82,10 +82,11 @@ struct TrapDefenseTests {
         #expect(micStarted == true)
 
         let ops = mock.recordedOperations
-        #expect(ops.count == 3)
+        #expect(ops.count == 4)
         if case .stopIOProc = ops[0] {} else { Issue.record("Expected stopIOProc first, got \(ops[0])") }
         #expect(ops[1] == .startPhysicalMicrophone)
-        if case .startIOProc = ops[2] {} else { Issue.record("Expected startIOProc last, got \(ops[2])") }
+        if case .startIOProc = ops[2] {} else { Issue.record("Expected startIOProc third, got \(ops[2])") }
+        if case .deviceInputStreamFormat = ops[3] {} else { Issue.record("Expected deviceInputStreamFormat refresh last, got \(ops[3])") }
         #expect(mock.isAnyTapIOProcRunning == true)
 
         await session.stop()
@@ -142,6 +143,7 @@ struct TrapDefenseTests {
         #expect(mock.deadHandleDestroyViolations.isEmpty)
         #expect(mock.discardedDeadIOProcCount == 1)
         #expect(mock.discardedDeadListenerCount == 1)
+        #expect(mock.discardedDeadDeviceFormatListenerCount == 1)
         #expect(mock.activeTapCount == 1)
         #expect(mock.activeAggregateCount == 1)
         #expect(mock.isAnyTapIOProcRunning == true)
@@ -686,5 +688,80 @@ struct TrapDefenseTests {
         try await session.start()
         #expect(!mock.recordedOperations.contains(.listAudioProcesses))
         await session.stop()
+    }
+
+    @Test("Trap 3 + Bluetooth HFP: coordinateMicrophoneStart refreshes chunk sampleRate when device switches from 48 kHz to 24 kHz")
+    func coordinateMicrophoneStartRefreshesDynamicSampleRate() async throws {
+        let mock = MockHALBackend(
+            defaultOutputUID: "AirPodsProDevice",
+            streamFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false)
+        )
+        let config = TapConfiguration(drainInterval: .milliseconds(2))
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+        try await session.start()
+
+        let firstChunkTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks { return chunk }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.2, -0.2, 0.3, -0.3], channels: 2, hostTime: 1_000)
+        let firstChunk = await firstChunkTask.value
+        #expect(firstChunk?.sampleRate == 48_000)
+
+        try await session.coordinateMicrophoneStart {
+            try mock.simulatePhysicalMicrophoneStart()
+            mock.setStreamFormat(HALStreamFormat(sampleRate: 24_000, channels: 2, isNonInterleaved: false))
+        }
+
+        let hfpChunkTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks { return chunk }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.4, -0.4, 0.5, -0.5], channels: 2, hostTime: 2_000)
+        let hfpChunk = await hfpChunkTask.value
+        #expect(hfpChunk?.sampleRate == 24_000)
+
+        await session.stop()
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+    }
+
+    @Test("Dynamic sample-rate change on active aggregate device updates chunk sampleRate via device format listener")
+    func deviceFormatListenerUpdatesSampleRateMidStream() async throws {
+        let mock = MockHALBackend(
+            defaultOutputUID: "AirPodsProDevice",
+            streamFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false)
+        )
+        let config = TapConfiguration(drainInterval: .milliseconds(2))
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+        try await session.start()
+
+        mock.triggerDeviceFormatChanged(newFormat: HALStreamFormat(sampleRate: 24_000, channels: 2, isNonInterleaved: false))
+        try await Task.sleep(for: .milliseconds(20))
+
+        let downshiftTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks { return chunk }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.1, -0.1, 0.2, -0.2], channels: 2, hostTime: 3_000)
+        let downshiftChunk = await downshiftTask.value
+        #expect(downshiftChunk?.sampleRate == 24_000)
+
+        mock.triggerDeviceFormatChanged(newFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false))
+        try await Task.sleep(for: .milliseconds(20))
+
+        let upshiftTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks { return chunk }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.3, -0.3, 0.4, -0.4], channels: 2, hostTime: 4_000)
+        let upshiftChunk = await upshiftTask.value
+        #expect(upshiftChunk?.sampleRate == 48_000)
+
+        await session.stop()
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
     }
 }

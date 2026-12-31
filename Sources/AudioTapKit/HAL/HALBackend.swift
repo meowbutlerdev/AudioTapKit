@@ -202,9 +202,31 @@ package protocol HALBackend: Sendable {
     /// Releases local bookkeeping for a system listener token invalidated by a `coreaudiod` restart
     /// WITHOUT calling `AudioObjectRemovePropertyListenerBlock`.
     func discardDeadSystemListeners(token: HALListenerToken)
+
+    /// Installs device-level CoreAudio property listeners on the active aggregate device
+    /// for dynamic sample-rate or input stream format changes (e.g., Bluetooth A2DP <-> HFP).
+    func installDeviceFormatListener(
+        deviceID: HALObjectID,
+        onFormatChanged: @escaping @Sendable () -> Void
+    ) throws -> HALListenerToken
+
+    /// Removes previously installed device-level format listeners from `deviceID`.
+    func removeDeviceFormatListener(deviceID: HALObjectID, token: HALListenerToken)
+
+    /// Releases local bookkeeping for a device format listener token invalidated by a `coreaudiod`
+    /// restart WITHOUT calling `AudioObjectRemovePropertyListenerBlock`.
+    func discardDeadDeviceFormatListener(token: HALListenerToken)
 }
 
 extension HALBackend {
     package func discardDeadIOProc(ioProc: HALIOProcToken) {}
     package func discardDeadSystemListeners(token: HALListenerToken) {}
+    package func installDeviceFormatListener(
+        deviceID: HALObjectID,
+        onFormatChanged: @escaping @Sendable () -> Void
+    ) throws -> HALListenerToken {
+        HALListenerToken()
+    }
+    package func removeDeviceFormatListener(deviceID: HALObjectID, token: HALListenerToken) {}
+    package func discardDeadDeviceFormatListener(token: HALListenerToken) {}
 }

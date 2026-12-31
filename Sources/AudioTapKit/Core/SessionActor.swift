@@ -16,6 +16,10 @@ final class HALHandleSlot: @unchecked Sendable {
         handles?.tap.tapObjectID
     }
 
+    var activeAggregateDeviceID: HALObjectID? {
+        handles?.aggregate.deviceID
+    }
+
     func pauseIOProc(using backend: any HALBackend) throws {
         try handles?.pauseIOProc(using: backend)
     }
@@ -57,6 +61,7 @@ actor SessionActor {
     private var drainLoop: DrainLoop?
     private var drainCleanupTask: Task<UInt64, Never>?
     private var listenerToken: HALListenerToken?
+    private var deviceFormatListener: (deviceID: HALObjectID, token: HALListenerToken)?
     private var processDebounceTask: Task<Void, Never>?
     private var outputSwitchDebounceTask: Task<Void, Never>?
     private var outputSwitchTask: Task<Void, Never>?
@@ -97,10 +102,14 @@ actor SessionActor {
         let box = bufferBox
         box?.setActive(false)
         let token = listenerToken
+        let formatListener = deviceFormatListener
         let backendRef = backend
         let slot = handleSlot
         executor.enqueue {
             withExtendedLifetime(box) {
+                if let formatListener {
+                    backendRef.removeDeviceFormatListener(deviceID: formatListener.deviceID, token: formatListener.token)
+                }
                 if let token {
                     backendRef.removeSystemListeners(token: token)
                 }
@@ -187,11 +196,16 @@ actor SessionActor {
             }
         }
 
-        // 1. Disable RT writes & tear down HAL chain in strict reverse order on HAL queue
+        // 1. Remove device format listener, disable RT writes & tear down HAL chain in strict reverse order
+        let formatListener = deviceFormatListener
+        deviceFormatListener = nil
         bufferBox?.setActive(false)
         let backendRef = backend
         let slot = handleSlot
         await executor.run {
+            if let formatListener {
+                backendRef.removeDeviceFormatListener(deviceID: formatListener.deviceID, token: formatListener.token)
+            }
             slot.teardown(using: backendRef)
         }
 
@@ -227,6 +241,7 @@ actor SessionActor {
         let backendRef = backend
         let exec = executor
         let slot = handleSlot
+        let loopRef = drainLoop
         let eventCont = eventContinuation
 
         return try await micCoordinator.coordinate(
@@ -238,6 +253,12 @@ actor SessionActor {
             resumeTap: {
                 try await exec.run {
                     try slot.resumeIOProc(using: backendRef)
+                    if let aggregateID = slot.activeAggregateDeviceID,
+                       let refreshed = try? backendRef.deviceInputStreamFormat(deviceID: aggregateID),
+                       refreshed.sampleRate > 0,
+                       refreshed.sampleRate.isFinite {
+                        loopRef?.updateSampleRate(refreshed.sampleRate)
+                    }
                 }
             },
             emitEvent: { event in
@@ -318,6 +339,24 @@ actor SessionActor {
             eventContinuation: eventContinuation
         )
 
+        let onFormatChanged: @Sendable () -> Void = { [weak self] in
+            Task { await self?.handleAggregateFormatChanged() }
+        }
+        do {
+            let installedFormatListener: (deviceID: HALObjectID, token: HALListenerToken)? = try await executor.run {
+                guard let aggregateID = slot.activeAggregateDeviceID else { return nil }
+                let token = try backendRef.installDeviceFormatListener(
+                    deviceID: aggregateID,
+                    onFormatChanged: onFormatChanged
+                )
+                return (aggregateID, token)
+            }
+            deviceFormatListener = installedFormatListener
+        } catch {
+            await cleanupChainOnly()
+            throw error
+        }
+
         return (defaultUID, effectiveSampleRate, effectiveChannels)
     }
 
@@ -380,10 +419,15 @@ actor SessionActor {
     }
 
     private func cleanupChainOnly() async {
+        let formatListener = deviceFormatListener
+        deviceFormatListener = nil
         bufferBox?.setActive(false)
         let backendRef = backend
         let slot = handleSlot
         await executor.run {
+            if let formatListener {
+                backendRef.removeDeviceFormatListener(deviceID: formatListener.deviceID, token: formatListener.token)
+            }
             slot.teardown(using: backendRef)
         }
         await stopDrainLoopAndDestroyBuffer()
@@ -482,6 +526,24 @@ actor SessionActor {
             }
         case .unchanged:
             break
+        }
+    }
+
+    private func handleAggregateFormatChanged() async {
+        guard state == .running else { return }
+        let backendRef = backend
+        let slot = handleSlot
+        let refreshedRate: Double? = await executor.run {
+            guard let aggregateID = slot.activeAggregateDeviceID,
+                  let format = try? backendRef.deviceInputStreamFormat(deviceID: aggregateID),
+                  format.sampleRate > 0,
+                  format.sampleRate.isFinite else {
+                return nil
+            }
+            return format.sampleRate
+        }
+        if let refreshedRate, state == .running {
+            drainLoop?.updateSampleRate(refreshedRate)
         }
     }
 
@@ -696,9 +758,14 @@ actor SessionActor {
         bufferBox?.setActive(false)
         let deadToken = listenerToken
         listenerToken = nil
+        let deadFormatListener = deviceFormatListener
+        deviceFormatListener = nil
         let backendRef = backend
         let slot = handleSlot
         await executor.run {
+            if let deadFormatListener {
+                backendRef.discardDeadDeviceFormatListener(token: deadFormatListener.token)
+            }
             if let deadToken {
                 backendRef.discardDeadSystemListeners(token: deadToken)
             }
