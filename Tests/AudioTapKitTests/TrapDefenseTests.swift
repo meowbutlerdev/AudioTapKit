@@ -784,6 +784,58 @@ struct TrapDefenseTests {
         #expect(mock.deadHandleDestroyViolations.isEmpty)
     }
 
+    @Test("Format notification arriving before deviceFormatListener is published is retained and reconciled")
+    func formatNotificationBeforeListenerPublicationIsRetained() async throws {
+        let mock = MockHALBackend(
+            defaultOutputUID: "AirPodsProDevice",
+            streamFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false)
+        )
+        let config = TapConfiguration(drainInterval: .milliseconds(2))
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        // Fire a 48 kHz -> 24 kHz notification right after the subscribe-and-refresh read on the
+        // HAL queue, while SessionActor is still suspended awaiting executor.run (before
+        // deviceFormatListener is published), and wait deterministically on an actor checkpoint.
+        let retained = DispatchSemaphore(value: 0)
+        await session.setOnEarlyFormatNotificationRetained {
+            retained.signal()
+        }
+        mock.setOnDeviceFormatInstallRefresh {
+            mock.triggerDeviceFormatChanged(
+                newFormat: HALStreamFormat(sampleRate: 24_000, channels: 2, isNonInterleaved: false)
+            )
+            let waitResult = retained.wait(timeout: .now() + .seconds(2))
+            #expect(waitResult == .success)
+        }
+
+        let startedEventTask = Task { () -> TapEvent? in
+            for await event in session.events {
+                if case .started = event {
+                    return event
+                }
+            }
+            return nil
+        }
+
+        try await session.start()
+
+        let startedEvent = await startedEventTask.value
+        #expect(startedEvent == .started(target: .systemAudio, sampleRate: 24_000, channels: 2))
+
+        let firstChunkTask = Task { () -> AudioChunk? in
+            for await chunk in session.audioChunks { return chunk }
+            return nil
+        }
+        mock.injectInterleavedFrames([0.2, -0.2, 0.3, -0.3], channels: 2, hostTime: 10_000)
+        let firstChunk = await firstChunkTask.value
+        #expect(firstChunk?.sampleRate == 24_000)
+
+        await session.stop()
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+    }
+
     private func waitForChunkSampleRate(
         session: AudioTapSession,
         mock: MockHALBackend,

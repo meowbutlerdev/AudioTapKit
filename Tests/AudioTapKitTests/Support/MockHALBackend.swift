@@ -63,6 +63,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         var remainingUpdateTapProcessesFailures: Int = 0
         var createTapDelay: Duration? = nil
         var createTapGate: (entered: DispatchSemaphore, release: DispatchSemaphore)? = nil
+        var onDeviceFormatInstallRefresh: (@Sendable () -> Void)? = nil
 
         var listeners: [HALListenerToken: (
             onProcessListChanged: @Sendable () -> Void,
@@ -153,6 +154,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
     func setRemainingDeviceFormatListenerInstallFailures(_ count: Int) {
         withLock { state.remainingDeviceFormatListenerInstallFailures = count }
+    }
+
+    func setOnDeviceFormatInstallRefresh(_ hook: (@Sendable () -> Void)?) {
+        withLock { state.onDeviceFormatInstallRefresh = hook }
     }
 
     func setRemainingUpdateTapProcessesFailures(_ count: Int) {
@@ -333,11 +338,20 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
     }
 
     func deviceInputStreamFormat(deviceID: HALObjectID) throws -> HALStreamFormat {
-        withLock {
+        let (format, hook): (HALStreamFormat, (@Sendable () -> Void)?) = withLock {
             recordThreadAudit("deviceInputStreamFormat")
             state.operations.append(.deviceInputStreamFormat(deviceID))
-            return state.streamFormat
+            let activeHook: (@Sendable () -> Void)?
+            if !state.deviceFormatListeners.isEmpty, let pending = state.onDeviceFormatInstallRefresh {
+                state.onDeviceFormatInstallRefresh = nil
+                activeHook = pending
+            } else {
+                activeHook = nil
+            }
+            return (state.streamFormat, activeHook)
         }
+        hook?()
+        return format
     }
 
     func createIOProc(deviceID: HALObjectID, rtContext: OpaquePointer) throws -> HALIOProcToken {

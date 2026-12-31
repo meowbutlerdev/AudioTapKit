@@ -105,4 +105,8 @@ public final class AudioTapSession: Sendable {
     ) async throws -> T {
         try await stateActor.coordinateMicrophoneStart(operation)
     }
+
+    package func setOnEarlyFormatNotificationRetained(_ hook: (@Sendable () -> Void)?) async {
+        await stateActor.setOnEarlyFormatNotificationRetained(hook)
+    }
 }
