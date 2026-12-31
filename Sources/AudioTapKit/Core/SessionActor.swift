@@ -68,6 +68,8 @@ actor SessionActor {
     private var recoveryTask: Task<Void, Never>?
     private var isSwitchingOutputDevice: Bool = false
     private var isCoordinatingMicrophone: Bool = false
+    private var isInstallingDeviceFormatListener: Bool = false
+    private var pendingDeviceFormatRefresh: Bool = false
     private var pendingOutputDeviceSwitch: Bool = false
     private var pendingProcessRefreshAfterRecovery: Bool = false
     private var currentMasterClockDeviceUID: String?
@@ -343,6 +345,9 @@ actor SessionActor {
         let onFormatChanged: @Sendable () -> Void = { [weak self] in
             Task { await self?.handleAggregateFormatChanged() }
         }
+        isInstallingDeviceFormatListener = true
+        pendingDeviceFormatRefresh = false
+        defer { isInstallingDeviceFormatListener = false }
         do {
             // Subscribe-and-refresh handshake: install the device format listener and immediately
             // re-read the live sample rate on the HAL queue so any rate shift between chain creation
@@ -365,12 +370,24 @@ actor SessionActor {
             }
             if let installed {
                 deviceFormatListener = (installed.deviceID, installed.token)
+                isInstallingDeviceFormatListener = false
                 if let refreshedRate = installed.refreshedRate, drainLoop === createdLoop {
                     effectiveSampleRate = refreshedRate
                     createdLoop.updateSampleRate(refreshedRate)
                 }
+                if pendingDeviceFormatRefresh {
+                    pendingDeviceFormatRefresh = false
+                    if let reconciledRate = await refreshActiveSampleRate(
+                        expectedLoop: createdLoop,
+                        expectedAggregateID: installed.deviceID
+                    ) {
+                        effectiveSampleRate = reconciledRate
+                    }
+                }
             }
         } catch {
+            isInstallingDeviceFormatListener = false
+            pendingDeviceFormatRefresh = false
             await cleanupChainOnly()
             throw error
         }
@@ -437,6 +454,8 @@ actor SessionActor {
     }
 
     private func cleanupChainOnly() async {
+        isInstallingDeviceFormatListener = false
+        pendingDeviceFormatRefresh = false
         let formatListener = deviceFormatListener
         deviceFormatListener = nil
         bufferBox?.setActive(false)
@@ -549,10 +568,24 @@ actor SessionActor {
 
     private func handleAggregateFormatChanged() async {
         guard state == .running || state == .starting || state == .recovering else { return }
+        if isInstallingDeviceFormatListener {
+            pendingDeviceFormatRefresh = true
+            return
+        }
         guard let expectedLoop = drainLoop,
               let expectedAggregateID = deviceFormatListener?.deviceID else {
             return
         }
+        _ = await refreshActiveSampleRate(
+            expectedLoop: expectedLoop,
+            expectedAggregateID: expectedAggregateID
+        )
+    }
+
+    private func refreshActiveSampleRate(
+        expectedLoop: DrainLoop,
+        expectedAggregateID: HALObjectID
+    ) async -> Double? {
         let backendRef = backend
         let slot = handleSlot
         let refreshedRate: Double? = await executor.run {
@@ -564,11 +597,13 @@ actor SessionActor {
             }
             return format.sampleRate
         }
-        if let refreshedRate,
-           (state == .running || state == .starting || state == .recovering),
-           drainLoop === expectedLoop {
-            expectedLoop.updateSampleRate(refreshedRate)
+        guard let refreshedRate,
+              (state == .running || state == .starting || state == .recovering),
+              drainLoop === expectedLoop else {
+            return nil
         }
+        expectedLoop.updateSampleRate(refreshedRate)
+        return refreshedRate
     }
 
     private func handleDefaultOutputChanged() async {
@@ -779,6 +814,8 @@ actor SessionActor {
 
     /// Discards dead HAL handles after `coreaudiod` restart WITHOUT calling `AudioDeviceStop` or `Destroy*`.
     private func invalidateDeadChainWithoutDestroy() async {
+        isInstallingDeviceFormatListener = false
+        pendingDeviceFormatRefresh = false
         bufferBox?.setActive(false)
         let deadToken = listenerToken
         listenerToken = nil
