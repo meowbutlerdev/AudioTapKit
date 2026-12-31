@@ -324,10 +324,10 @@ actor SessionActor {
         lastResolvedObjectIDs = resolved.processObjectIDs
         bufferBox = newBufferBox
 
-        let effectiveSampleRate = actualFormat.sampleRate > 0 ? actualFormat.sampleRate : configuration.sampleRate
+        var effectiveSampleRate = actualFormat.sampleRate > 0 ? actualFormat.sampleRate : configuration.sampleRate
         let effectiveChannels = actualFormat.channels > 0 ? actualFormat.channels : configuration.channels
 
-        drainLoop = DrainLoop(
+        let createdLoop = DrainLoop(
             bufferBox: newBufferBox,
             sampleRate: effectiveSampleRate,
             channels: effectiveChannels,
@@ -338,20 +338,38 @@ actor SessionActor {
             chunkContinuation: chunkContinuation,
             eventContinuation: eventContinuation
         )
+        drainLoop = createdLoop
 
         let onFormatChanged: @Sendable () -> Void = { [weak self] in
             Task { await self?.handleAggregateFormatChanged() }
         }
         do {
-            let installedFormatListener: (deviceID: HALObjectID, token: HALListenerToken)? = try await executor.run {
+            // Subscribe-and-refresh handshake: install the device format listener and immediately
+            // re-read the live sample rate on the HAL queue so any rate shift between chain creation
+            // and listener installation is reconciled.
+            let installed: (deviceID: HALObjectID, token: HALListenerToken, refreshedRate: Double?)? = try await executor.run {
                 guard let aggregateID = slot.activeAggregateDeviceID else { return nil }
                 let token = try backendRef.installDeviceFormatListener(
                     deviceID: aggregateID,
                     onFormatChanged: onFormatChanged
                 )
-                return (aggregateID, token)
+                let refreshed: Double?
+                if let format = try? backendRef.deviceInputStreamFormat(deviceID: aggregateID),
+                   format.sampleRate > 0,
+                   format.sampleRate.isFinite {
+                    refreshed = format.sampleRate
+                } else {
+                    refreshed = nil
+                }
+                return (aggregateID, token, refreshed)
             }
-            deviceFormatListener = installedFormatListener
+            if let installed {
+                deviceFormatListener = (installed.deviceID, installed.token)
+                if let refreshedRate = installed.refreshedRate, drainLoop === createdLoop {
+                    effectiveSampleRate = refreshedRate
+                    createdLoop.updateSampleRate(refreshedRate)
+                }
+            }
         } catch {
             await cleanupChainOnly()
             throw error
@@ -530,20 +548,26 @@ actor SessionActor {
     }
 
     private func handleAggregateFormatChanged() async {
-        guard state == .running else { return }
+        guard state == .running || state == .starting || state == .recovering else { return }
+        guard let expectedLoop = drainLoop,
+              let expectedAggregateID = deviceFormatListener?.deviceID else {
+            return
+        }
         let backendRef = backend
         let slot = handleSlot
         let refreshedRate: Double? = await executor.run {
-            guard let aggregateID = slot.activeAggregateDeviceID,
-                  let format = try? backendRef.deviceInputStreamFormat(deviceID: aggregateID),
+            guard slot.activeAggregateDeviceID == expectedAggregateID,
+                  let format = try? backendRef.deviceInputStreamFormat(deviceID: expectedAggregateID),
                   format.sampleRate > 0,
                   format.sampleRate.isFinite else {
                 return nil
             }
             return format.sampleRate
         }
-        if let refreshedRate, state == .running {
-            drainLoop?.updateSampleRate(refreshedRate)
+        if let refreshedRate,
+           (state == .running || state == .starting || state == .recovering),
+           drainLoop === expectedLoop {
+            expectedLoop.updateSampleRate(refreshedRate)
         }
     }
 

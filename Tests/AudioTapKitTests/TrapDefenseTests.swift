@@ -738,30 +738,81 @@ struct TrapDefenseTests {
         try await session.start()
 
         mock.triggerDeviceFormatChanged(newFormat: HALStreamFormat(sampleRate: 24_000, channels: 2, isNonInterleaved: false))
-        try await Task.sleep(for: .milliseconds(20))
-
-        let downshiftTask = Task { () -> AudioChunk? in
-            for await chunk in session.audioChunks { return chunk }
-            return nil
-        }
-        mock.injectInterleavedFrames([0.1, -0.1, 0.2, -0.2], channels: 2, hostTime: 3_000)
-        let downshiftChunk = await downshiftTask.value
+        let downshiftChunk = try await waitForChunkSampleRate(
+            session: session,
+            mock: mock,
+            expectedRate: 24_000,
+            startingHostTime: 3_000
+        )
         #expect(downshiftChunk?.sampleRate == 24_000)
 
         mock.triggerDeviceFormatChanged(newFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false))
-        try await Task.sleep(for: .milliseconds(20))
-
-        let upshiftTask = Task { () -> AudioChunk? in
-            for await chunk in session.audioChunks { return chunk }
-            return nil
-        }
-        mock.injectInterleavedFrames([0.3, -0.3, 0.4, -0.4], channels: 2, hostTime: 4_000)
-        let upshiftChunk = await upshiftTask.value
+        let upshiftChunk = try await waitForChunkSampleRate(
+            session: session,
+            mock: mock,
+            expectedRate: 48_000,
+            startingHostTime: 50_000
+        )
         #expect(upshiftChunk?.sampleRate == 48_000)
 
         await session.stop()
         #expect(mock.offHALQueueViolations.isEmpty)
         #expect(mock.mainThreadViolations.isEmpty)
         #expect(mock.deadHandleDestroyViolations.isEmpty)
+    }
+
+    @Test("Device format listener installation failure rolls back HAL chain and drain loop cleanly")
+    func deviceFormatListenerInstallFailureRollsBackChainCleanly() async throws {
+        let mock = MockHALBackend()
+        mock.setRemainingDeviceFormatListenerInstallFailures(1)
+        let config = TapConfiguration(drainInterval: .milliseconds(5))
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
+        do {
+            try await session.start()
+            Issue.record("Expected start() to fail when device format listener installation fails")
+        } catch let error as AudioTapError {
+            #expect(error.code == .halOperationFailed)
+        }
+
+        #expect(await session.state == .idle)
+        #expect(mock.activeTapCount == 0)
+        #expect(mock.activeAggregateCount == 0)
+        #expect(mock.isAnyTapIOProcRunning == false)
+        #expect(mock.offHALQueueViolations.isEmpty)
+        #expect(mock.mainThreadViolations.isEmpty)
+        #expect(mock.deadHandleDestroyViolations.isEmpty)
+    }
+
+    private func waitForChunkSampleRate(
+        session: AudioTapSession,
+        mock: MockHALBackend,
+        expectedRate: Double,
+        startingHostTime: UInt64,
+        timeout: Duration = .seconds(2)
+    ) async throws -> AudioChunk? {
+        try await withThrowingTaskGroup(of: AudioChunk?.self) { group in
+            group.addTask {
+                for await chunk in session.audioChunks {
+                    if chunk.sampleRate == expectedRate {
+                        return chunk
+                    }
+                }
+                return nil
+            }
+            group.addTask {
+                let deadline = ContinuousClock.now + timeout
+                var hostTime = startingHostTime
+                while !Task.isCancelled && ContinuousClock.now < deadline {
+                    mock.injectInterleavedFrames([0.1, -0.1, 0.2, -0.2], channels: 2, hostTime: hostTime)
+                    hostTime += 1_000
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                return nil
+            }
+            let first = try await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 }

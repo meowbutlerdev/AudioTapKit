@@ -59,6 +59,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         var failStage: FailStage?
         var remainingStartFailures: Int = 0
         var remainingListenerInstallFailures: Int = 0
+        var remainingDeviceFormatListenerInstallFailures: Int = 0
         var remainingUpdateTapProcessesFailures: Int = 0
         var createTapDelay: Duration? = nil
         var createTapGate: (entered: DispatchSemaphore, release: DispatchSemaphore)? = nil
@@ -148,6 +149,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
     func setRemainingListenerInstallFailures(_ count: Int) {
         withLock { state.remainingListenerInstallFailures = count }
+    }
+
+    func setRemainingDeviceFormatListenerInstallFailures(_ count: Int) {
+        withLock { state.remainingDeviceFormatListenerInstallFailures = count }
     }
 
     func setRemainingUpdateTapProcessesFailures(_ count: Int) {
@@ -471,8 +476,12 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         deviceID: HALObjectID,
         onFormatChanged: @escaping @Sendable () -> Void
     ) throws -> HALListenerToken {
-        withLock {
+        try withLock {
             recordThreadAudit("installDeviceFormatListener")
+            if state.remainingDeviceFormatListenerInstallFailures > 0 {
+                state.remainingDeviceFormatListenerInstallFailures -= 1
+                throw AudioTapError.halOperationFailed(operation: "AddDeviceFormatListener(Mock)", status: -57)
+            }
             let token = HALListenerToken()
             state.deviceFormatListeners[token] = (deviceID, onFormatChanged)
             return token
