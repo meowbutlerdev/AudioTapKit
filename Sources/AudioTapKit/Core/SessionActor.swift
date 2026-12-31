@@ -6,10 +6,17 @@ import Foundation
 /// or `HALQueueExecutor.enqueue`, which execute on a serial `DispatchQueue`.
 final class HALHandleSlot: @unchecked Sendable {
     private var handles: OwnedHALHandles?
+    private var formatReadSequence: UInt64 = 0
 
     func store(_ newHandles: consuming OwnedHALHandles) {
         precondition(handles == nil, "HALHandleSlot.store called while previous OwnedHALHandles were still active.")
         handles = consume newHandles
+        formatReadSequence = 0
+    }
+
+    func nextFormatReadSequence() -> UInt64 {
+        formatReadSequence &+= 1
+        return formatReadSequence
     }
 
     var activeTapID: HALObjectID? {
@@ -74,7 +81,6 @@ actor SessionActor {
     private var pendingProcessRefreshAfterRecovery: Bool = false
     private var currentMasterClockDeviceUID: String?
     private var currentSampleRate: Double = 0
-    private var nextFormatRefreshSequence: UInt64 = 0
     private var lastAppliedFormatRefreshSequence: UInt64 = 0
     private var onEarlyFormatNotificationRetained: (@Sendable () -> Void)?
     private var lastResolvedObjectIDs: [HALObjectID] = []
@@ -337,7 +343,6 @@ actor SessionActor {
         let initialSampleRate = actualFormat.sampleRate > 0 ? actualFormat.sampleRate : configuration.sampleRate
         let effectiveChannels = actualFormat.channels > 0 ? actualFormat.channels : configuration.channels
         currentSampleRate = initialSampleRate
-        nextFormatRefreshSequence = 0
         lastAppliedFormatRefreshSequence = 0
 
         let createdLoop = DrainLoop(
@@ -598,28 +603,26 @@ actor SessionActor {
         expectedLoop: DrainLoop,
         expectedAggregateID: HALObjectID
     ) async {
-        nextFormatRefreshSequence &+= 1
-        let sequence = nextFormatRefreshSequence
         let backendRef = backend
         let slot = handleSlot
-        let refreshedRate: Double? = await executor.run {
+        let result: (rate: Double, sequence: UInt64)? = await executor.run {
             guard slot.activeAggregateDeviceID == expectedAggregateID,
                   let format = try? backendRef.deviceInputStreamFormat(deviceID: expectedAggregateID),
                   format.sampleRate > 0,
                   format.sampleRate.isFinite else {
                 return nil
             }
-            return format.sampleRate
+            return (format.sampleRate, slot.nextFormatReadSequence())
         }
-        guard let refreshedRate,
+        guard let result,
               (state == .running || state == .starting || state == .recovering),
               drainLoop === expectedLoop,
-              sequence > lastAppliedFormatRefreshSequence else {
+              result.sequence > lastAppliedFormatRefreshSequence else {
             return
         }
-        lastAppliedFormatRefreshSequence = sequence
-        currentSampleRate = refreshedRate
-        expectedLoop.updateSampleRate(refreshedRate)
+        lastAppliedFormatRefreshSequence = result.sequence
+        currentSampleRate = result.rate
+        expectedLoop.updateSampleRate(result.rate)
     }
 
     private func handleDefaultOutputChanged() async {
