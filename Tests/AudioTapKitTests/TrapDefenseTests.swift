@@ -790,19 +790,23 @@ struct TrapDefenseTests {
             defaultOutputUID: "AirPodsProDevice",
             streamFormat: HALStreamFormat(sampleRate: 48_000, channels: 2, isNonInterleaved: false)
         )
+        let config = TapConfiguration(drainInterval: .milliseconds(2))
+        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
+
         // Fire a 48 kHz -> 24 kHz notification right after the subscribe-and-refresh read on the
         // HAL queue, while SessionActor is still suspended awaiting executor.run (before
-        // deviceFormatListener is published). Pausing briefly on the HAL queue ensures the
-        // callback Task executes on SessionActor before executor.run returns.
+        // deviceFormatListener is published), and wait deterministically on an actor checkpoint.
+        let retained = DispatchSemaphore(value: 0)
+        await session.setOnEarlyFormatNotificationRetained {
+            retained.signal()
+        }
         mock.setOnDeviceFormatInstallRefresh {
             mock.triggerDeviceFormatChanged(
                 newFormat: HALStreamFormat(sampleRate: 24_000, channels: 2, isNonInterleaved: false)
             )
-            Thread.sleep(forTimeInterval: 0.02)
+            let waitResult = retained.wait(timeout: .now() + .seconds(2))
+            #expect(waitResult == .success)
         }
-
-        let config = TapConfiguration(drainInterval: .milliseconds(2))
-        let session = AudioTapSession(target: .systemAudio, configuration: config, backend: mock)
 
         let startedEventTask = Task { () -> TapEvent? in
             for await event in session.events {

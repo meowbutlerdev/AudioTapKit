@@ -73,6 +73,10 @@ actor SessionActor {
     private var pendingOutputDeviceSwitch: Bool = false
     private var pendingProcessRefreshAfterRecovery: Bool = false
     private var currentMasterClockDeviceUID: String?
+    private var currentSampleRate: Double = 0
+    private var nextFormatRefreshSequence: UInt64 = 0
+    private var lastAppliedFormatRefreshSequence: UInt64 = 0
+    private var onEarlyFormatNotificationRetained: (@Sendable () -> Void)?
     private var lastResolvedObjectIDs: [HALObjectID] = []
     private var nextSequenceNumber: UInt64 = 0
 
@@ -126,6 +130,10 @@ actor SessionActor {
         state
     }
 
+    func setOnEarlyFormatNotificationRetained(_ hook: (@Sendable () -> Void)?) {
+        onEarlyFormatNotificationRetained = hook
+    }
+
     func start() async throws {
         guard state == .idle else {
             throw AudioTapError.invalidState("Cannot start session from state \(state).")
@@ -135,7 +143,7 @@ actor SessionActor {
         state = .starting
 
         do {
-            let (_, effectiveSampleRate, effectiveChannels) = try await buildAndStartChain()
+            let (_, _, effectiveChannels) = try await buildAndStartChain()
             guard state == .starting else {
                 throw AudioTapError.invalidState("Session was stopped while starting.")
             }
@@ -147,7 +155,7 @@ actor SessionActor {
             eventContinuation.yield(
                 .started(
                     target: target,
-                    sampleRate: effectiveSampleRate,
+                    sampleRate: currentSampleRate,
                     channels: effectiveChannels
                 )
             )
@@ -326,12 +334,15 @@ actor SessionActor {
         lastResolvedObjectIDs = resolved.processObjectIDs
         bufferBox = newBufferBox
 
-        var effectiveSampleRate = actualFormat.sampleRate > 0 ? actualFormat.sampleRate : configuration.sampleRate
+        let initialSampleRate = actualFormat.sampleRate > 0 ? actualFormat.sampleRate : configuration.sampleRate
         let effectiveChannels = actualFormat.channels > 0 ? actualFormat.channels : configuration.channels
+        currentSampleRate = initialSampleRate
+        nextFormatRefreshSequence = 0
+        lastAppliedFormatRefreshSequence = 0
 
         let createdLoop = DrainLoop(
             bufferBox: newBufferBox,
-            sampleRate: effectiveSampleRate,
+            sampleRate: initialSampleRate,
             channels: effectiveChannels,
             layout: configuration.outputLayout,
             drainInterval: configuration.drainInterval,
@@ -371,18 +382,18 @@ actor SessionActor {
             if let installed {
                 deviceFormatListener = (installed.deviceID, installed.token)
                 isInstallingDeviceFormatListener = false
-                if let refreshedRate = installed.refreshedRate, drainLoop === createdLoop {
-                    effectiveSampleRate = refreshedRate
+                if let refreshedRate = installed.refreshedRate,
+                   drainLoop === createdLoop,
+                   lastAppliedFormatRefreshSequence == 0 {
+                    currentSampleRate = refreshedRate
                     createdLoop.updateSampleRate(refreshedRate)
                 }
                 if pendingDeviceFormatRefresh {
                     pendingDeviceFormatRefresh = false
-                    if let reconciledRate = await refreshActiveSampleRate(
+                    await refreshActiveSampleRate(
                         expectedLoop: createdLoop,
                         expectedAggregateID: installed.deviceID
-                    ) {
-                        effectiveSampleRate = reconciledRate
-                    }
+                    )
                 }
             }
         } catch {
@@ -392,7 +403,7 @@ actor SessionActor {
             throw error
         }
 
-        return (defaultUID, effectiveSampleRate, effectiveChannels)
+        return (defaultUID, currentSampleRate, effectiveChannels)
     }
 
     private func installListeners() async throws {
@@ -570,13 +581,14 @@ actor SessionActor {
         guard state == .running || state == .starting || state == .recovering else { return }
         if isInstallingDeviceFormatListener {
             pendingDeviceFormatRefresh = true
+            onEarlyFormatNotificationRetained?()
             return
         }
         guard let expectedLoop = drainLoop,
               let expectedAggregateID = deviceFormatListener?.deviceID else {
             return
         }
-        _ = await refreshActiveSampleRate(
+        await refreshActiveSampleRate(
             expectedLoop: expectedLoop,
             expectedAggregateID: expectedAggregateID
         )
@@ -585,7 +597,9 @@ actor SessionActor {
     private func refreshActiveSampleRate(
         expectedLoop: DrainLoop,
         expectedAggregateID: HALObjectID
-    ) async -> Double? {
+    ) async {
+        nextFormatRefreshSequence &+= 1
+        let sequence = nextFormatRefreshSequence
         let backendRef = backend
         let slot = handleSlot
         let refreshedRate: Double? = await executor.run {
@@ -599,11 +613,13 @@ actor SessionActor {
         }
         guard let refreshedRate,
               (state == .running || state == .starting || state == .recovering),
-              drainLoop === expectedLoop else {
-            return nil
+              drainLoop === expectedLoop,
+              sequence > lastAppliedFormatRefreshSequence else {
+            return
         }
+        lastAppliedFormatRefreshSequence = sequence
+        currentSampleRate = refreshedRate
         expectedLoop.updateSampleRate(refreshedRate)
-        return refreshedRate
     }
 
     private func handleDefaultOutputChanged() async {
@@ -683,7 +699,7 @@ actor SessionActor {
 
             // 2. Rebuild the tap & aggregate device on the new default output device.
             do {
-                let (switchedUID, effectiveSampleRate, effectiveChannels) = try await buildAndStartChain()
+                let (switchedUID, _, effectiveChannels) = try await buildAndStartChain()
                 guard state == .running, !Task.isCancelled else {
                     await cleanupChainOnly()
                     return
@@ -691,7 +707,7 @@ actor SessionActor {
                 eventContinuation.yield(
                     .defaultOutputDeviceSwitched(
                         deviceUID: switchedUID,
-                        sampleRate: effectiveSampleRate,
+                        sampleRate: currentSampleRate,
                         channels: effectiveChannels
                     )
                 )
