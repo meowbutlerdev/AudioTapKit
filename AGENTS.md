@@ -21,6 +21,7 @@ Run these commands to verify changes before finishing any task:
 - **Layering & Access Control:** `Sources/CAudioTapRT/` (pure C11 RT layer) ← `Sources/AudioTapKit/HAL/` (`package`-scoped `HALBackend` + `LiveCoreAudioBackend`) ← `Sources/AudioTapKit/Core/` (`package`-scoped `HALQueueExecutor`, `~Copyable` `OwnedHALHandles`, recovery/watchdog/drain loops) ← `Sources/AudioTapKit/Public/` (minimal `Sendable` public API).
 - **Real-Time Thread Safety:** Inside `atk_ring_write`, `atk_rt_write_audio_buffer_list`, and `atk_rt_ioproc`, strictly avoid heap allocations (`malloc`/`free`), locks (`os_unfair_lock`, `pthread_mutex`, `NSLock`), `DispatchQueue.async`, logging, Objective-C messaging, Swift runtime calls, `Task {}`, or actor entry.
 - **HAL Queue Isolation:** Every `HALBackend` call must run exclusively on `HALQueueExecutor`—never on the Swift cooperative thread pool or `MainActor`.
+- **Actor Reentrancy & Async Ordering:** Across every `await` boundary in `SessionActor` (especially `await executor.run`), guard shared state against actor reentrancy, chain replacement (`drainLoop === expectedLoop`), and out-of-order continuation resume (use monotonic sequence numbers or serialized loops rather than assuming FIFO resume).
 - **Teardown & Dead Daemon Invariants:** `OwnedHALHandles.teardown(using:)` must execute strictly in order: `1. stopIOProc` → `2. destroyIOProc` → `3. destroyAggregateDevice` → `4. destroyProcessTap` (rolling back partial creation in reverse order). After `kAudioHardwarePropertyServiceRestarted`, discard dead `AudioObjectID`s via `invalidateWithoutDestroy()` without calling `stopIOProc` or `destroy*`.
 - **Branching & Releases:** `main` is the single long-lived branch (both latest development and release branch) and is protected. Always cut a short-lived branch from `main` (e.g., `feat/...`, `fix/...`) and merge via Pull Request after the required `verify` CI check passes.
 - **Commits & Versioning:** Follow Conventional Commits (`feat:`, `fix:`, `perf:`, `deprecated:`, `removed:`, `security:`, `docs:`, etc.). Versions (`Sources/AudioTapCLI/AudioTapCLI.swift`, `.release-please-manifest.json`) and `CHANGELOG.md` are automated by Release Please (`.github/workflows/release-please.yml`) on `main` (`include-v-in-tag: false` for SwiftPM).
@@ -30,8 +31,9 @@ Run these commands to verify changes before finishing any task:
 - **Always:**
   - Create a dedicated branch from up-to-date `main` before making edits; keep `main` always releasable.
   - Run `swift build -Xswiftc -warnings-as-errors`, `swift test`, and `swift test --sanitize=thread` before concluding.
+  - Self-review the final diff for concurrency reentrancy, state-transition gaps, and stale-state overwrites before proposing commits.
   - Keep changes scoped to the requested task; avoid unrelated refactoring.
-  - Add or update deterministic tests in `Tests/AudioTapKitTests/` using `MockHALBackend` so CI passes without audio permissions.
+  - Add or update deterministic tests in `Tests/AudioTapKitTests/` using `MockHALBackend` so CI passes without audio permissions—use explicit checkpoints/semaphores or bounded polling instead of fixed `Thread.sleep` / `Task.sleep` delays.
   - Read existing sibling modules before creating new patterns.
   - Keep `README.md`, all localized README variants (`README.*.md`, if present), and `skills/audiotapkit/SKILL.md` in sync whenever public APIs, CLI flags, entitlements, or breaking behaviors change.
 - **Ask First:**
