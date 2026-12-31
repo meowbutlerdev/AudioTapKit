@@ -5,6 +5,14 @@ All notable changes to `AudioTapKit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2](https://github.com/meowbutlerdev/AudioTapKit/compare/1.2.1...1.2.2) (2026-12-31)
+
+
+### Fixed
+
+* **hal:** retain format notifications arriving before listener publication ([#28](https://github.com/meowbutlerdev/AudioTapKit/issues/28)) ([16f86df](https://github.com/meowbutlerdev/AudioTapKit/commit/16f86df2f74550d4b310a6b5ae21c5b12eb57d3f))
+* sync dynamic aggregate sample-rate changes during active sessions ([#25](https://github.com/meowbutlerdev/AudioTapKit/issues/25)) ([d922f94](https://github.com/meowbutlerdev/AudioTapKit/commit/d922f94832cfb23f557b477c132e8f29dabd0ed9))
+
 ## [1.2.1](https://github.com/meowbutlerdev/AudioTapKit/compare/1.2.0...1.2.1) (2026-12-28)
 
 
