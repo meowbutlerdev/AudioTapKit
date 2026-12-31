@@ -50,13 +50,16 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
         var deadObjectIDs: Set<HALObjectID> = []
         var deadListenerTokens: Set<HALListenerToken> = []
+        var deadDeviceFormatListenerTokens: Set<HALListenerToken> = []
         var discardedDeadIOProcCount: Int = 0
         var discardedDeadListenerCount: Int = 0
+        var discardedDeadDeviceFormatListenerCount: Int = 0
         var attachedRTContext: OpaquePointer?
 
         var failStage: FailStage?
         var remainingStartFailures: Int = 0
         var remainingListenerInstallFailures: Int = 0
+        var remainingDeviceFormatListenerInstallFailures: Int = 0
         var remainingUpdateTapProcessesFailures: Int = 0
         var createTapDelay: Duration? = nil
         var createTapGate: (entered: DispatchSemaphore, release: DispatchSemaphore)? = nil
@@ -66,6 +69,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
             onDefaultOutputChanged: @Sendable () -> Void,
             onServiceRestarted: @Sendable () -> Void
         )] = [:]
+        var deviceFormatListeners: [HALListenerToken: (deviceID: HALObjectID, onFormatChanged: @Sendable () -> Void)] = [:]
     }
 
     private let lock = NSLock()
@@ -123,6 +127,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         withLock { state.discardedDeadListenerCount }
     }
 
+    var discardedDeadDeviceFormatListenerCount: Int {
+        withLock { state.discardedDeadDeviceFormatListenerCount }
+    }
+
     func setCreateTapDelay(_ delay: Duration?) {
         withLock { state.createTapDelay = delay }
     }
@@ -141,6 +149,10 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
 
     func setRemainingListenerInstallFailures(_ count: Int) {
         withLock { state.remainingListenerInstallFailures = count }
+    }
+
+    func setRemainingDeviceFormatListenerInstallFailures(_ count: Int) {
+        withLock { state.remainingDeviceFormatListenerInstallFailures = count }
     }
 
     func setRemainingUpdateTapProcessesFailures(_ count: Int) {
@@ -185,6 +197,7 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
             state.deadObjectIDs.formUnion(state.activeTapIDs)
             state.deadObjectIDs.formUnion(state.activeAggregateIDs)
             state.deadListenerTokens.formUnion(state.listeners.keys)
+            state.deadDeviceFormatListenerTokens.formUnion(state.deviceFormatListeners.keys)
             state.activeTapIDs.removeAll()
             state.activeAggregateIDs.removeAll()
             state.activeIOProcs.removeAll()
@@ -212,6 +225,17 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
         let callbacks: [@Sendable () -> Void] = withLock {
             state.defaultOutputUID = newUID
             return state.listeners.values.map(\.onDefaultOutputChanged)
+        }
+        for cb in callbacks {
+            cb()
+        }
+    }
+
+    /// Updates `streamFormat` and triggers active device format listeners (simulating Bluetooth A2DP <-> HFP).
+    func triggerDeviceFormatChanged(newFormat: HALStreamFormat) {
+        let callbacks: [@Sendable () -> Void] = withLock {
+            state.streamFormat = newFormat
+            return state.deviceFormatListeners.values.map(\.onFormatChanged)
         }
         for cb in callbacks {
             cb()
@@ -445,6 +469,40 @@ final class MockHALBackend: HALBackend, @unchecked Sendable {
             recordThreadAudit("discardDeadSystemListeners")
             state.listeners.removeValue(forKey: token)
             state.discardedDeadListenerCount += 1
+        }
+    }
+
+    func installDeviceFormatListener(
+        deviceID: HALObjectID,
+        onFormatChanged: @escaping @Sendable () -> Void
+    ) throws -> HALListenerToken {
+        try withLock {
+            recordThreadAudit("installDeviceFormatListener")
+            if state.remainingDeviceFormatListenerInstallFailures > 0 {
+                state.remainingDeviceFormatListenerInstallFailures -= 1
+                throw AudioTapError.halOperationFailed(operation: "AddDeviceFormatListener(Mock)", status: -57)
+            }
+            let token = HALListenerToken()
+            state.deviceFormatListeners[token] = (deviceID, onFormatChanged)
+            return token
+        }
+    }
+
+    func removeDeviceFormatListener(deviceID: HALObjectID, token: HALListenerToken) {
+        withLock {
+            recordThreadAudit("removeDeviceFormatListener")
+            if state.deadDeviceFormatListenerTokens.contains(token) || state.deadObjectIDs.contains(deviceID) {
+                state.deadHandleDestroyViolations.append("removeDeviceFormatListener(\(deviceID))")
+            }
+            state.deviceFormatListeners.removeValue(forKey: token)
+        }
+    }
+
+    func discardDeadDeviceFormatListener(token: HALListenerToken) {
+        withLock {
+            recordThreadAudit("discardDeadDeviceFormatListener")
+            state.deviceFormatListeners.removeValue(forKey: token)
+            state.discardedDeadDeviceFormatListenerCount += 1
         }
     }
 

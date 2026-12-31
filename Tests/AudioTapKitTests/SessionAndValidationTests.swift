@@ -153,9 +153,10 @@ struct SessionAndValidationTests {
         }
 
         let ops = mock.recordedOperations
-        #expect(ops.count == 2)
+        #expect(ops.count == 3)
         if case .stopIOProc = ops[0] {} else { Issue.record("Expected stopIOProc first, got \(ops[0])") }
         if case .startIOProc = ops[1] {} else { Issue.record("Expected startIOProc resume, got \(ops[1])") }
+        if case .deviceInputStreamFormat = ops[2] {} else { Issue.record("Expected deviceInputStreamFormat refresh, got \(ops[2])") }
         #expect(mock.isAnyTapIOProcRunning == true)
 
         await session.stop()

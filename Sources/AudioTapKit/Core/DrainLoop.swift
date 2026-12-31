@@ -1,9 +1,11 @@
 import Foundation
+import os
 
 /// Asynchronous consumer loop that drains the C11 lock-free SPSC ring buffer into
 /// `AsyncStream<AudioChunk>`, checks overrun counters, and feeds `SilenceWatchdog`.
 final class DrainLoop: Sendable {
     private let task: Task<UInt64, Never>
+    private let sampleRateLock: OSAllocatedUnfairLock<Double>
 
     init(
         bufferBox: RTBufferBox,
@@ -16,6 +18,8 @@ final class DrainLoop: Sendable {
         chunkContinuation: AsyncStream<AudioChunk>.Continuation,
         eventContinuation: AsyncStream<TapEvent>.Continuation
     ) {
+        let rateLock = OSAllocatedUnfairLock(initialState: sampleRate)
+        self.sampleRateLock = rateLock
         self.task = Task.detached(priority: .userInitiated) { () -> UInt64 in
             RTBufferBox.synchronizeHandoff()
             let maxReadFrames = 4096
@@ -55,11 +59,12 @@ final class DrainLoop: Sendable {
                         )
                     }
 
+                    let currentSampleRate = rateLock.withLock { $0 }
                     let chunk = AudioChunk(
                         samples: outputSamples,
                         frameCount: frameCount,
                         channels: channels,
-                        sampleRate: sampleRate,
+                        sampleRate: currentSampleRate,
                         layout: layout,
                         hostTime: bufferBox.lastHostTime(),
                         sequenceNumber: sequence
@@ -105,6 +110,11 @@ final class DrainLoop: Sendable {
             RTBufferBox.synchronizeHandoff()
             return sequence
         }
+    }
+
+    func updateSampleRate(_ newSampleRate: Double) {
+        guard newSampleRate > 0, newSampleRate.isFinite else { return }
+        sampleRateLock.withLock { $0 = newSampleRate }
     }
 
     func cancel() {

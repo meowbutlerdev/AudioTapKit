@@ -18,8 +18,22 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
         let serviceRestartedBlock: AudioObjectPropertyListenerBlock
     }
 
+    private struct DeviceFormatListenerRegistration {
+        let deviceID: HALObjectID
+        let clockDeviceID: HALObjectID?
+        let queue: DispatchQueue
+        let nominalSampleRateAddress: AudioObjectPropertyAddress
+        let nominalSampleRateBlock: AudioObjectPropertyListenerBlock
+        let streamFormatAddress: AudioObjectPropertyAddress
+        let streamFormatBlock: AudioObjectPropertyListenerBlock
+        let clockNominalSampleRateAddress: AudioObjectPropertyAddress?
+        let clockNominalSampleRateBlock: AudioObjectPropertyListenerBlock?
+    }
+
     private let stateLock = NSLock()
     private var listeners: [HALListenerToken: ListenerRegistration] = [:]
+    private var deviceFormatListeners: [HALListenerToken: DeviceFormatListenerRegistration] = [:]
+    private var aggregateClockDevices: [HALObjectID: HALObjectID] = [:]
     private var ioProcs: [HALIOProcToken: AudioDeviceIOProcID] = [:]
     private var nextIOProcTokenID: UInt = 1
 
@@ -210,6 +224,12 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
             throw AudioTapError.aggregateDeviceCreationFailed(status: status)
         }
 
+        if let clockID = deviceID(forUID: spec.masterClockDeviceUID) {
+            stateLock.lock()
+            aggregateClockDevices[aggregateID] = clockID
+            stateLock.unlock()
+        }
+
         return HALAggregateHandle(deviceID: aggregateID, uid: spec.uid)
     }
 
@@ -247,9 +267,19 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
             )
         }
 
+        // Prefer the live hardware clock nominal sample rate (master sub-device, then aggregate device)
+        // over the tap's cached input stream ASBD, which can remain stale at 48 kHz when Bluetooth
+        // headsets switch from A2DP (48 kHz) to HFP (24 kHz) mid-session.
+        stateLock.lock()
+        let clockDeviceID = aggregateClockDevices[deviceID]
+        stateLock.unlock()
+        let effectiveSampleRate = clockDeviceID.flatMap { nominalSampleRate(of: $0) }
+            ?? nominalSampleRate(of: deviceID)
+            ?? asbd.mSampleRate
+
         let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
         return HALStreamFormat(
-            sampleRate: asbd.mSampleRate,
+            sampleRate: effectiveSampleRate,
             channels: asbd.mChannelsPerFrame,
             isNonInterleaved: isNonInterleaved
         )
@@ -315,6 +345,9 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
     }
 
     package func destroyAggregateDevice(deviceID: HALObjectID) throws {
+        stateLock.lock()
+        aggregateClockDevices.removeValue(forKey: deviceID)
+        stateLock.unlock()
         let status = AudioHardwareDestroyAggregateDevice(deviceID)
         guard status == noErr else {
             throw AudioTapError.halOperationFailed(operation: "AudioHardwareDestroyAggregateDevice", status: status)
@@ -462,6 +495,175 @@ package final class LiveCoreAudioBackend: HALBackend, @unchecked Sendable {
         stateLock.lock()
         listeners.removeValue(forKey: token)
         stateLock.unlock()
+    }
+
+    package func installDeviceFormatListener(
+        deviceID: HALObjectID,
+        onFormatChanged: @escaping @Sendable () -> Void
+    ) throws -> HALListenerToken {
+        let listenerQueue = DispatchQueue(label: "dev.audiotapkit.hal.device-format", qos: .utility)
+
+        var nominalSampleRateAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let nominalSampleRateBlock: AudioObjectPropertyListenerBlock = { _, _ in
+            onFormatChanged()
+        }
+
+        var streamFormatAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamFormat,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let streamFormatBlock: AudioObjectPropertyListenerBlock = { _, _ in
+            onFormatChanged()
+        }
+
+        let s1 = AudioObjectAddPropertyListenerBlock(
+            deviceID,
+            &nominalSampleRateAddress,
+            listenerQueue,
+            nominalSampleRateBlock
+        )
+        guard s1 == noErr else {
+            throw AudioTapError.halOperationFailed(operation: "AddListener(NominalSampleRate)", status: s1)
+        }
+
+        let s2 = AudioObjectAddPropertyListenerBlock(
+            deviceID,
+            &streamFormatAddress,
+            listenerQueue,
+            streamFormatBlock
+        )
+        guard s2 == noErr else {
+            AudioObjectRemovePropertyListenerBlock(
+                deviceID,
+                &nominalSampleRateAddress,
+                listenerQueue,
+                nominalSampleRateBlock
+            )
+            throw AudioTapError.halOperationFailed(operation: "AddListener(StreamFormat)", status: s2)
+        }
+
+        stateLock.lock()
+        let clockDeviceID = aggregateClockDevices[deviceID]
+        stateLock.unlock()
+
+        var installedClockID: HALObjectID?
+        var clockNominalAddress: AudioObjectPropertyAddress?
+        var clockNominalBlock: AudioObjectPropertyListenerBlock?
+        if let clockDeviceID, clockDeviceID != deviceID {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyNominalSampleRate,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            let block: AudioObjectPropertyListenerBlock = { _, _ in
+                onFormatChanged()
+            }
+            if AudioObjectAddPropertyListenerBlock(clockDeviceID, &addr, listenerQueue, block) == noErr {
+                installedClockID = clockDeviceID
+                clockNominalAddress = addr
+                clockNominalBlock = block
+            }
+        }
+
+        let token = HALListenerToken()
+        let registration = DeviceFormatListenerRegistration(
+            deviceID: deviceID,
+            clockDeviceID: installedClockID,
+            queue: listenerQueue,
+            nominalSampleRateAddress: nominalSampleRateAddress,
+            nominalSampleRateBlock: nominalSampleRateBlock,
+            streamFormatAddress: streamFormatAddress,
+            streamFormatBlock: streamFormatBlock,
+            clockNominalSampleRateAddress: clockNominalAddress,
+            clockNominalSampleRateBlock: clockNominalBlock
+        )
+
+        stateLock.lock()
+        deviceFormatListeners[token] = registration
+        stateLock.unlock()
+
+        return token
+    }
+
+    package func removeDeviceFormatListener(deviceID: HALObjectID, token: HALListenerToken) {
+        stateLock.lock()
+        let registration = deviceFormatListeners.removeValue(forKey: token)
+        stateLock.unlock()
+
+        guard let reg = registration else { return }
+        var addr1 = reg.nominalSampleRateAddress
+        AudioObjectRemovePropertyListenerBlock(deviceID, &addr1, reg.queue, reg.nominalSampleRateBlock)
+
+        var addr2 = reg.streamFormatAddress
+        AudioObjectRemovePropertyListenerBlock(deviceID, &addr2, reg.queue, reg.streamFormatBlock)
+
+        if let clockID = reg.clockDeviceID,
+           var clockAddr = reg.clockNominalSampleRateAddress,
+           let clockBlock = reg.clockNominalSampleRateBlock {
+            AudioObjectRemovePropertyListenerBlock(clockID, &clockAddr, reg.queue, clockBlock)
+        }
+    }
+
+    package func discardDeadDeviceFormatListener(token: HALListenerToken) {
+        stateLock.lock()
+        if let reg = deviceFormatListeners.removeValue(forKey: token) {
+            aggregateClockDevices.removeValue(forKey: reg.deviceID)
+        }
+        stateLock.unlock()
+    }
+
+    // MARK: - HAL Property Helpers
+
+    private func deviceID(forUID uid: String) -> AudioObjectID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var cfUID: CFString = uid as CFString
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var dataSize = UInt32(MemoryLayout<AudioObjectID>.size)
+        let status = withUnsafePointer(to: &cfUID) { uidPtr in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                UInt32(MemoryLayout<CFString>.size),
+                uidPtr,
+                &dataSize,
+                &deviceID
+            )
+        }
+        guard status == noErr, deviceID != AudioObjectID(kAudioObjectUnknown) else {
+            return nil
+        }
+        return deviceID
+    }
+
+    private func nominalSampleRate(of deviceID: AudioObjectID) -> Double? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var rate: Float64 = 0
+        var dataSize = UInt32(MemoryLayout<Float64>.size)
+        let status = AudioObjectGetPropertyData(
+            deviceID,
+            &address,
+            0,
+            nil,
+            &dataSize,
+            &rate
+        )
+        guard status == noErr, rate > 0, rate.isFinite else {
+            return nil
+        }
+        return rate
     }
 
     // MARK: - CFString Helper
